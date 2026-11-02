@@ -1,6 +1,7 @@
 import { motion } from "motion/react";
 import { AlertTriangle, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useModalA11y } from "@/lib/use-modal-a11y";
 
 interface ConfirmDeleteModalProps {
   isOpen: boolean;
@@ -21,10 +22,13 @@ export function ConfirmDeleteModal({
   onConfirm,
   onClose,
 }: ConfirmDeleteModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: title, active: isOpen });
+
   if (!isOpen) return null;
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -46,6 +50,7 @@ export function ConfirmDeleteModal({
       >
         {/* Close Button */}
         <button
+          aria-label="Fechar"
           onClick={onClose}
           className="absolute right-4 top-4 rounded-lg p-1.5 text-subtle transition-colors hover:bg-white/5 hover:text-foreground"
         >

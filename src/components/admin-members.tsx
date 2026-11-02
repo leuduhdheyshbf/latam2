@@ -22,9 +22,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { StatCard } from "@/components/ui/stat-card";
 import { maskPhone, maskPlayerId } from "@/lib/masks";
 import { FUNCOES, PATENTES_LATAM, GUILD_NAME, GUILD_MARK } from "@/lib/recruitment";
 import { playApproveSound, playClickSound, playDenySound } from "@/lib/sound";
+import { useModalA11y } from "@/lib/use-modal-a11y";
+import { parseDateTimestamp } from "@/lib/utils";
 import {
   CARGO_CONFIG,
   GUILD_MAX_MEMBERS,
@@ -36,7 +39,7 @@ import {
 } from "@/lib/guild";
 import { ConfirmDeleteModal } from "@/components/confirm-delete-modal";
 
-type MembroFilter = "todos" | "lideranca" | "capitao" | "titular" | "reserva";
+type MembroFilter = "todos" | "lideranca" | "capitao" | "titular" | "reserva" | "membro";
 
 interface MembrosViewProps {
   members: GuildMember[];
@@ -65,7 +68,6 @@ export function MembrosView({
   const [cargoFilter, setCargoFilter] = useState<MembroFilter>("todos");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [memberToDelete, setMemberToDelete] = useState<GuildMember | null>(null);
-  const [showLinkModal, setShowLinkModal] = useState(false);
 
   const total = members.length;
   const titulares = members.filter(
@@ -85,6 +87,8 @@ export function MembrosView({
         if (m.cargo !== "titular") return false;
       } else if (cargoFilter === "reserva") {
         if (m.cargo !== "reserva") return false;
+      } else if (cargoFilter === "membro") {
+        if (m.cargo !== "membro") return false;
       }
 
       if (search.trim()) {
@@ -108,7 +112,14 @@ export function MembrosView({
         reserva: 4,
         membro: 5,
       };
-      return order[a.cargo] - order[b.cargo];
+      if (order[a.cargo] !== order[b.cargo]) {
+        return order[a.cargo] - order[b.cargo];
+      }
+      // Dentro do mesmo cargo, membros mais recentes sempre no topo!
+      const timeA = parseDateTimestamp(a.entrouEm, a.id);
+      const timeB = parseDateTimestamp(b.entrouEm, b.id);
+      if (timeA !== timeB) return timeB - timeA;
+      return (b.id ?? "").localeCompare(a.id ?? "");
     });
 
   function copyId(id: string) {
@@ -139,54 +150,39 @@ export function MembrosView({
   return (
     <div className="space-y-6">
       {/* ── KPIs do Roster ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {/* Total Membros */}
-        <div className="rounded-xl border border-white/8 bg-[#0e131b] p-5">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Membros na Guilda
-            </p>
-            <Users size={16} className="text-accent" />
-          </div>
-          <div className="flex items-baseline gap-1.5 mb-2">
-            <span className="font-display text-4xl text-silver">{total}</span>
-            <span className="text-sm font-semibold text-subtle">
-              / {GUILD_MAX_MEMBERS} vagas
-            </span>
-          </div>
-          <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
+      <div className="depth-scene grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard
+          label="Membros na Guilda"
+          icon={Users}
+          value={total}
+          suffix={`/ ${GUILD_MAX_MEMBERS} vagas`}
+          accent="accent"
+        >
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
             <div
-              className="bg-accent h-full rounded-full transition-all duration-300"
+              className="h-full rounded-full bg-accent transition-all duration-300"
               style={{
                 width: `${Math.min(100, (total / GUILD_MAX_MEMBERS) * 100)}%`,
               }}
             />
           </div>
-        </div>
+        </StatCard>
 
-        {/* Titulares em Lines */}
-        <div className="rounded-xl border border-emerald-500/15 bg-[#0e131b] p-5">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Titulares de Line
-            </p>
-            <Trophy size={16} className="text-emerald-400" />
-          </div>
-          <p className="font-display text-4xl text-emerald-400">{titulares}</p>
-          <p className="text-xs text-subtle mt-1">Escalados em Lines Oficiais</p>
-        </div>
+        <StatCard
+          label="Titulares de Line"
+          icon={Trophy}
+          value={titulares}
+          accent="emerald"
+          hint="Escalados em Lines Oficiais"
+        />
 
-        {/* Liderança & Staff */}
-        <div className="rounded-xl border border-amber-500/15 bg-[#0e131b] p-5">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Liderança & Staff
-            </p>
-            <Crown size={16} className="text-amber-400" />
-          </div>
-          <p className="font-display text-4xl text-amber-400">{lideranca}</p>
-          <p className="text-xs text-subtle mt-1">Líderes e Vice-Líderes</p>
-        </div>
+        <StatCard
+          label="Liderança & Staff"
+          icon={Crown}
+          value={lideranca}
+          accent="amber"
+          hint="Líderes e Vice-Líderes"
+        />
       </div>
 
       {/* ── Barra de Busca e Filtros ── */}
@@ -197,7 +193,7 @@ export function MembrosView({
             className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle"
           />
           <input
-            className="w-full rounded-xl border border-white/10 bg-[#121821] py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none"
+            className="surface-inset w-full py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-subtle focus:outline-none"
             placeholder="Buscar por Nick, nome ou ID..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -205,14 +201,15 @@ export function MembrosView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-1 bg-[#121821] p-1 rounded-xl border border-white/10">
+          <div className="surface-inset flex flex-wrap items-center gap-1 p-1">
             {(
               [
                 { value: "todos", label: "Todos" },
-                { value: "lideranca", label: "Liderança" },
-                { value: "capitao", label: "Capitães" },
+                { value: "membro", label: "Membros" },
                 { value: "titular", label: "Titulares" },
+                { value: "capitao", label: "Capitães" },
                 { value: "reserva", label: "Reservas" },
+                { value: "lideranca", label: "Liderança" },
               ] as const
             ).map((tab) => (
               <button
@@ -221,7 +218,7 @@ export function MembrosView({
                   playClickSound();
                   setCargoFilter(tab.value);
                 }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                className={`min-h-11 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all lg:min-h-0 ${
                   cargoFilter === tab.value
                     ? "bg-accent/20 text-accent border border-accent/30"
                     : "text-subtle hover:text-silver"
@@ -232,25 +229,13 @@ export function MembrosView({
             ))}
           </div>
 
-          <button
-            onClick={() => {
-              playClickSound();
-              setShowLinkModal(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/40 bg-[#121821] hover:bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-400 transition-all shadow-sm hover:border-cyan-400 cursor-pointer"
-          >
-            <Link2 size={14} />
-            <span className="hidden sm:inline">Gerar Link pra Membro</span>
-            <span className="sm:hidden">Gerar Link</span>
-          </button>
-
           {onPasteMember && (
             <button
               onClick={() => {
                 playClickSound();
                 onPasteMember();
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-[#121821] hover:bg-accent/15 px-3.5 py-2 text-xs font-semibold text-accent transition-all shadow-sm hover:border-accent/50 cursor-pointer"
+              className="surface-btn inline-flex items-center gap-1.5 rounded-xl border-accent/30 px-3.5 py-2 text-xs font-semibold text-accent hover:border-accent/50 cursor-pointer"
             >
               <ClipboardPaste size={14} />
               <span className="hidden sm:inline">Colar Ficha</span>
@@ -274,22 +259,10 @@ export function MembrosView({
 
       {/* ── Grid de Membros ── */}
       {filtered.length === 0 ? (
-        <div className="py-20 text-center rounded-xl border border-white/5 bg-[#0e131b]">
+        <div className="surface-card py-20 text-center">
           <Users size={32} className="mx-auto mb-3 text-subtle/40" />
           <p className="text-subtle mb-4">Nenhum membro encontrado com esse filtro.</p>
           <div className="flex items-center justify-center gap-2">
-            <Button
-              variant="ghost"
-              onClick={() => {
-                playClickSound();
-                setShowLinkModal(true);
-              }}
-              className="gap-1.5 border border-cyan-500/30 bg-cyan-500/10 text-cyan-400 hover:bg-cyan-500/20 text-xs"
-            >
-              <Link2 size={14} />
-              Gerar Link pra Membro
-            </Button>
-
             {onPasteMember && (
               <Button
                 variant="ghost"
@@ -329,13 +302,13 @@ export function MembrosView({
             return (
               <div
                 key={m.id}
-                className="rounded-xl border border-white/8 bg-[#0e131b] p-4 transition-all hover:border-accent/30 hover:shadow-[0_4px_20px_rgba(0,180,255,0.06)] flex flex-col justify-between gap-3"
+                className="surface-card surface-card-hover flex flex-col justify-between gap-3 p-4 hover:border-accent/30"
               >
                 <div>
                   {/* Topo: Avatar + Cargo */}
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2.5">
-                      <div className="size-10 rounded-xl bg-[#121821] border border-white/10 flex items-center justify-center font-display text-xl text-accent">
+                      <div className="surface-inset flex size-10 items-center justify-center rounded-xl font-display text-xl text-accent">
                         {m.nick.slice(0, 2).toUpperCase()}
                       </div>
                       <div>
@@ -365,7 +338,7 @@ export function MembrosView({
                   <div className="flex flex-wrap gap-1.5 text-xs mb-3">
                     <button
                       onClick={() => copyId(m.idConta)}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#121821] px-2 py-0.5 font-mono text-[11px] text-accent transition-colors hover:border-accent/40 cursor-pointer"
+                      className="surface-inset inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[11px] text-accent hover:border-accent/40"
                       title="Copiar ID Free Fire"
                     >
                       {copiedId === m.idConta ? (
@@ -417,7 +390,7 @@ export function MembrosView({
                       href={`https://api.whatsapp.com/send?phone=${m.whatsapp.replace(/\D/g, "")}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-medium transition-colors"
+                      className="inline-flex min-h-10 items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 font-medium transition-colors lg:min-h-0"
                     >
                       <MessageCircle size={13} />
                       WhatsApp
@@ -429,7 +402,7 @@ export function MembrosView({
                   <div className="flex items-center gap-1.5">
                     <button
                       onClick={() => copyMemberFicha(m)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#121821] px-2.5 py-1 text-xs text-silver hover:border-accent/40 hover:text-accent transition-colors cursor-pointer"
+                      className="surface-inset inline-flex min-h-10 cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs text-silver hover:border-accent/40 hover:text-accent lg:min-h-0"
                       title="Copiar ficha do membro"
                     >
                       <Copy size={12} />
@@ -441,7 +414,7 @@ export function MembrosView({
                           playClickSound();
                           onWarnMember(m);
                         }}
-                        className="rounded-lg p-1.5 text-subtle hover:bg-amber-500/10 hover:text-amber-400 transition-colors cursor-pointer"
+                        className="rounded-lg p-1.5 min-h-10 min-w-10 text-subtle hover:bg-amber-500/10 hover:text-amber-400 transition-colors cursor-pointer lg:min-h-0 lg:min-w-0"
                         title="Aplicar advertência"
                       >
                         <AlertTriangle size={13} />
@@ -452,7 +425,7 @@ export function MembrosView({
                         playClickSound();
                         onEditMember(m);
                       }}
-                      className="rounded-lg p-1.5 text-subtle hover:bg-white/5 hover:text-silver transition-colors cursor-pointer"
+                      className="rounded-lg p-1.5 min-h-10 min-w-10 text-subtle hover:bg-white/5 hover:text-silver transition-colors cursor-pointer lg:min-h-0 lg:min-w-0"
                       title="Editar membro"
                     >
                       <Pencil size={13} />
@@ -462,7 +435,7 @@ export function MembrosView({
                         playClickSound();
                         setMemberToDelete(m);
                       }}
-                      className="rounded-lg p-1.5 text-subtle hover:bg-red-500/10 hover:text-red-400 transition-colors cursor-pointer"
+                      className="rounded-lg p-1.5 min-h-10 min-w-10 text-subtle hover:bg-red-500/10 hover:text-red-400 transition-colors cursor-pointer lg:min-h-0 lg:min-w-0"
                       title="Remover da guilda"
                     >
                       <Trash2 size={13} />
@@ -492,13 +465,6 @@ export function MembrosView({
             }}
           />
         )}
-
-        {showLinkModal && (
-          <LinkMemberModal
-            onClose={() => setShowLinkModal(false)}
-            lines={lines}
-          />
-        )}
       </AnimatePresence>
     </div>
   );
@@ -519,13 +485,16 @@ export function MemberModal({
   initialData,
   lines,
 }: MemberModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, {
+    label: initialData?.id ? "Editar Membro" : "Oficializar Membro",
+  });
   const [form, setForm] = useState({
     nick: initialData?.nick || "",
     nome: initialData?.nome || "",
     idade: initialData?.idade || "",
     idConta: initialData?.idConta || "",
     whatsapp: initialData?.whatsapp || "",
-    cargo: (initialData?.cargo as GuildCargo) || "titular",
+    cargo: (initialData?.cargo as GuildCargo) || "membro",
     funcao: initialData?.funcao || "rush",
     patente: initialData?.patente || "diamente_mestre",
     lineId: initialData?.lineId || "",
@@ -616,11 +585,12 @@ export function MemberModal({
   }
 
   const fieldClass =
-    "w-full rounded-lg border border-white/10 bg-[#121821] px-3 py-2 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none";
+    "surface-inset w-full px-3 py-2 text-sm text-foreground placeholder:text-subtle focus:outline-none";
   const labelClass = "text-xs text-subtle";
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -631,7 +601,7 @@ export function MemberModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -647,6 +617,7 @@ export function MemberModal({
           </div>
           <div className="flex items-center gap-2">
             <button
+              aria-label="Fechar"
               onClick={onClose}
               className="rounded-lg p-1.5 text-subtle hover:text-foreground"
             >
@@ -880,7 +851,12 @@ export function MemberModal({
 // ─── Parser da Ficha do Membro ───────────────────────────────────────────────
 
 export function parseMemberFicha(raw: string) {
-  const clean = raw.replace(/[*_#~]/g, "");
+  // Preserva underlines em nicks (ex: Pwxz7_7, Luc_99). Remove apenas delimitadores markdown (*, ~, #, `)
+  // e underlines isolados ou usados como borda de texto (_texto_).
+  const clean = raw
+    .replace(/[*~#`]/g, "")
+    .replace(/(^|\s)_+([^_]+)_+([\s:]|$)/g, "$1$2$3");
+
   const lines = clean.split("\n").map((l) => l.trim()).filter(Boolean);
 
   let nick = "";
@@ -888,51 +864,87 @@ export function parseMemberFicha(raw: string) {
   let nome = "";
   let idade = "";
   let whatsapp = "";
-  let cargo: GuildCargo = "titular";
+  let cargo: GuildCargo = "membro";
   let funcao = "rush";
   let patente = "diamente_mestre";
   let nota = "";
 
   for (const line of lines) {
-    const lower = line.toLowerCase();
+    const normalizedLine = line.replace(/^_+/, "").replace(/^([a-zA-Z\s]+)_+:/, "$1:");
+    const lower = normalizedLine.toLowerCase();
 
-    if (lower.startsWith("nick:") || lower.startsWith("nickname:")) {
-      nick = line.split(/:(.+)/)[1]?.trim() || "";
-    } else if (lower.startsWith("nome:")) {
-      nome = line.split(/:(.+)/)[1]?.trim() || "";
-    } else if (
+    // ── NICK ──
+    if (lower.startsWith("nick:") || lower.startsWith("nickname:") || lower.startsWith("nick ")) {
+      nick = line.split(/:(.+)/)[1]?.trim() || line.slice(4).trim();
+    }
+    // ── NOME (pode conter idade embutida: "Pedro, 14 anos", "Pedro (14)", "Pedro - 14 anos", etc.) ──
+    else if (lower.startsWith("nome:") || lower.startsWith("nome ")) {
+      const val = (line.split(/:(.+)/)[1] || line.slice(4)).trim();
+      const matchAgeInName = val.match(
+        /^(.*?)(?:[,\-\/\(\[\{]\s*|\s+)(\d{1,2})\s*(?:anos?|a)?(?:\s*[\)\]\}])?$/i
+      );
+      if (
+        matchAgeInName &&
+        Number(matchAgeInName[2]) >= 8 &&
+        Number(matchAgeInName[2]) <= 80
+      ) {
+        nome = matchAgeInName[1].trim();
+        if (!idade) idade = matchAgeInName[2];
+      } else {
+        nome = val;
+      }
+    }
+    // ── IDADE EXPLÍCITA OU LINHA DE IDADE ──
+    else if (
       lower.startsWith("idade:") ||
       lower.startsWith("idade") ||
       lower.startsWith("anos:") ||
-      lower.startsWith("age:")
+      lower.startsWith("age:") ||
+      /^\b(\d{1,2})\s*(?:anos?|a|yo|yr)\b/i.test(lower) ||
+      /^\b(?:tenho\s+)?(\d{1,2})\s*anos\b/i.test(lower)
     ) {
-      const match =
-        line.split(/[:\-\s]+(.+)/)[1]?.replace(/\D/g, "").slice(0, 2) ||
-        line.replace(/\D/g, "").slice(0, 2);
-      if (match) idade = match;
-    } else if (
+      const match = lower.match(/\b(\d{1,2})\b/);
+      if (match && Number(match[1]) >= 8 && Number(match[1]) <= 80) {
+        idade = match[1];
+      }
+    }
+    // ── WHATSAPP ──
+    else if (
       lower.startsWith("whatsapp:") ||
       lower.startsWith("whats:") ||
       lower.startsWith("zap:") ||
-      lower.startsWith("telefone:")
+      lower.startsWith("telefone:") ||
+      lower.startsWith("tel:")
     ) {
       whatsapp = line.split(/:(.+)/)[1]?.trim() || "";
-    } else if (
+    }
+    // ── ID CONTA / FREE FIRE ──
+    else if (
       lower.startsWith("id:") ||
       lower.startsWith("id da conta:") ||
       lower.startsWith("id free fire:") ||
-      lower.startsWith("uid:")
+      lower.startsWith("uid:") ||
+      lower.startsWith("id ff:")
     ) {
       idConta = line.split(/:(.+)/)[1]?.replace(/\D/g, "") || "";
-    } else if (lower.startsWith("cargo:")) {
+    }
+    // ── CARGO ──
+    else if (lower.startsWith("cargo:")) {
       const cVal = lower.split(/:(.+)/)[1]?.trim() || "";
       if (cVal.includes("lider") && !cVal.includes("vice")) cargo = "lider";
       else if (cVal.includes("vice")) cargo = "vice_lider";
       else if (cVal.includes("capitao") || cVal.includes("capitão")) cargo = "capitao";
       else if (cVal.includes("reserva")) cargo = "reserva";
       else if (cVal.includes("membro")) cargo = "membro";
-      else cargo = "titular";
-    } else if (lower.startsWith("função:") || lower.startsWith("funcao:")) {
+      else if (cVal.includes("titular")) cargo = "titular";
+      else cargo = "membro";
+    }
+    // ── FUNÇÃO ──
+    else if (
+      lower.startsWith("função:") ||
+      lower.startsWith("funcao:") ||
+      lower.startsWith("funçao:")
+    ) {
       const fVal = lower.split(/:(.+)/)[1]?.trim() || "";
       if (fVal.includes("suporte")) funcao = "suporte";
       else if (fVal.includes("fuzil")) funcao = "fuzileiro";
@@ -941,25 +953,31 @@ export function parseMemberFicha(raw: string) {
       else if (fVal.includes("cura")) funcao = "cura";
       else if (fVal.includes("flex")) funcao = "flexivel";
       else funcao = "rush";
-    } else if (lower.startsWith("patente:")) {
+    }
+    // ── PATENTE ──
+    else if (lower.startsWith("patente:")) {
       const pVal = lower.split(/:(.+)/)[1]?.trim() || "";
       if (pVal.includes("elite")) patente = "elite";
-      else if (pVal.includes("mestre") || pVal.includes("diamante")) patente = "diamente_mestre";
-      else if (pVal.includes("platina")) patente = "platina_diamente";
+      else if (pVal.includes("platina") && pVal.includes("diamante")) patente = "platina_diamente";
       else if (pVal.includes("ouro")) patente = "ouro_platina";
+      else if (pVal.includes("platina")) patente = "platina_diamente";
+      else if (pVal.includes("mestre") || pVal.includes("diamante")) patente = "diamente_mestre";
+      else patente = "diamente_mestre";
     }
   }
 
-  // Fallbacks regex
+  // ── Fallbacks regex globais ──
   if (!idConta) {
     const idMatch = clean.match(/\b(\d{7,12})\b/);
     if (idMatch) idConta = idMatch[1];
   }
   if (!idade) {
     const ageMatch =
-      clean.match(/(?:idade|anos|age)[:\s\-]+(\d{1,2})/i) ||
-      clean.match(/\b(\d{1,2})\s*(?:anos|yo|yr)\b/i);
-    if (ageMatch) idade = ageMatch[1];
+      clean.match(/\b(\d{1,2})\s*(?:anos?|a|yo|yr|de\s+idade)\b/i) ||
+      clean.match(/(?:idade|age)[:\s\-]+(\d{1,2})\b/i);
+    if (ageMatch && Number(ageMatch[1]) >= 8 && Number(ageMatch[1]) <= 80) {
+      idade = ageMatch[1];
+    }
   }
   if (!whatsapp) {
     const zapMatch = clean.match(/(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?9?\d{4}[-\s]?\d{4}/);
@@ -967,7 +985,10 @@ export function parseMemberFicha(raw: string) {
   }
   if (!nick) {
     const firstNonHeader = lines.find(
-      (l) => !l.toLowerCase().includes("latam") && !l.toLowerCase().includes("candidatura") && !l.toLowerCase().includes("membro")
+      (l) =>
+        !l.toLowerCase().includes("latam") &&
+        !l.toLowerCase().includes("candidatura") &&
+        !l.toLowerCase().includes("membro")
     );
     if (firstNonHeader) {
       nick = firstNonHeader.slice(0, 24);
@@ -1000,8 +1021,9 @@ export function PasteMemberModal({
   onAdd,
   lines,
 }: PasteMemberModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: "Colar Ficha de Membro" });
   const [pastedText, setPastedText] = useState("");
-  const [selectedCargo, setSelectedCargo] = useState<GuildCargo>("titular");
+  const [selectedCargo, setSelectedCargo] = useState<GuildCargo>("membro");
   const [selectedLineId, setSelectedLineId] = useState("");
 
   const parsed = pastedText.trim() ? parseMemberFicha(pastedText) : null;
@@ -1061,6 +1083,7 @@ export function PasteMemberModal({
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1071,7 +1094,7 @@ export function PasteMemberModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -1091,6 +1114,7 @@ export function PasteMemberModal({
             </p>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle transition-colors hover:bg-white/5 hover:text-foreground"
           >
@@ -1112,7 +1136,7 @@ export function PasteMemberModal({
 
           <div className="relative">
             <textarea
-              className="w-full rounded-xl border border-white/10 bg-[#121821] p-3 text-xs font-mono text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none resize-none"
+              className="surface-inset w-full resize-none p-3 font-mono text-xs text-foreground placeholder:text-subtle focus:outline-none"
               rows={7}
               placeholder={`Cole aqui o texto ou ficha inteira do membro...\n\nExemplo:\nNick: LATAM 友 GHOST\nNome: Gabriel Ferreira\nWhatsApp: (21) 97722-3344\nID da conta: 273819402\nFunção: Suporte\nPatente: Elite`}
               value={pastedText}
@@ -1168,22 +1192,22 @@ export function PasteMemberModal({
             <div>
               <label className="block text-xs text-subtle mb-1">Cargo no Roster</label>
               <select
-                className="w-full rounded-lg border border-white/10 bg-[#121821] px-3 py-2 text-xs text-foreground focus:border-accent/50 focus:outline-none"
+                className="surface-inset w-full px-3 py-2 text-xs text-foreground focus:outline-none"
                 value={selectedCargo}
                 onChange={(e) => setSelectedCargo(e.target.value as GuildCargo)}
               >
+                <option value="membro">Membro</option>
                 <option value="titular">Titular</option>
                 <option value="capitao">Capitão</option>
                 <option value="vice_lider">Vice-Líder</option>
                 <option value="lider">Líder</option>
                 <option value="reserva">Reserva</option>
-                <option value="membro">Membro</option>
               </select>
             </div>
             <div>
               <label className="block text-xs text-subtle mb-1">Vincular a Line (Opcional)</label>
               <select
-                className="w-full rounded-lg border border-white/10 bg-[#121821] px-3 py-2 text-xs text-foreground focus:border-accent/50 focus:outline-none"
+                className="surface-inset w-full px-3 py-2 text-xs text-foreground focus:outline-none"
                 value={selectedLineId}
                 onChange={(e) => setSelectedLineId(e.target.value)}
               >
@@ -1229,6 +1253,7 @@ export function LinkMemberModal({
   onClose: () => void;
   lines: GuildLine[];
 }) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: "Gerar Link pra Membro" });
   const [selectedCargo, setSelectedCargo] = useState<GuildCargo>("membro");
   const [selectedLineId, setSelectedLineId] = useState<string>("");
   const [copiedLink, setCopiedLink] = useState(false);
@@ -1292,6 +1317,7 @@ export function LinkMemberModal({
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1302,7 +1328,7 @@ export function LinkMemberModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -1322,6 +1348,7 @@ export function LinkMemberModal({
             </div>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer"
           >
@@ -1334,13 +1361,13 @@ export function LinkMemberModal({
         </p>
 
         {/* Customização opcional de Cargo e Line */}
-        <div className="grid grid-cols-2 gap-3 mb-4 p-3 rounded-xl bg-black/30 border border-white/6">
+        <div className="surface-inset grid grid-cols-2 gap-3 mb-4 p-3">
           <div>
             <label className="block text-[11px] uppercase tracking-wider text-subtle mb-1">
               Cargo Atribuído
             </label>
             <select
-              className="w-full rounded-lg border border-white/10 bg-[#121821] px-2.5 py-1.5 text-xs text-foreground focus:border-cyan-400 focus:outline-none"
+              className="surface-inset w-full px-2.5 py-1.5 text-xs text-foreground focus:outline-none"
               value={selectedCargo}
               onChange={(e) => setSelectedCargo(e.target.value as GuildCargo)}
             >
@@ -1355,7 +1382,7 @@ export function LinkMemberModal({
               Line-up (Opcional)
             </label>
             <select
-              className="w-full rounded-lg border border-white/10 bg-[#121821] px-2.5 py-1.5 text-xs text-foreground focus:border-cyan-400 focus:outline-none"
+              className="surface-inset w-full px-2.5 py-1.5 text-xs text-foreground focus:outline-none"
               value={selectedLineId}
               onChange={(e) => setSelectedLineId(e.target.value)}
             >
@@ -1379,7 +1406,7 @@ export function LinkMemberModal({
               type="text"
               readOnly
               value={fullUrl}
-              className="flex-1 rounded-xl border border-white/10 bg-[#121821] px-3.5 py-2 font-mono text-xs text-cyan-300 focus:outline-none select-all"
+              className="surface-inset flex-1 select-all rounded-xl px-3.5 py-2 font-mono text-xs text-cyan-300 focus:outline-none"
             />
             <Button
               onClick={handleCopyLink}

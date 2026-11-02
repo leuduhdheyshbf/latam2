@@ -39,6 +39,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatCard } from "@/components/ui/stat-card";
 import { formatWhatsAppUrl, maskPhone, maskPlayerId } from "@/lib/masks";
 import {
   displayValue,
@@ -83,8 +84,11 @@ import {
   RevokeWarningModal,
 } from "@/components/admin-advertencias";
 import { ConfirmDeleteModal } from "@/components/confirm-delete-modal";
+import { useModalA11y } from "@/lib/use-modal-a11y";
+import { parseDateTimestamp } from "@/lib/utils";
 import {
   type GuildMember,
+  type GuildCargo,
   type GuildLine,
   type GuildWarning,
   loadMembers,
@@ -128,7 +132,26 @@ const AUTH_EXP_KEY = "latam-admin-auth-exp";
 const SESSION_TTL = 2 * 60 * 60 * 1000; // 2 horas
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_SECONDS = 60;
-const LINEUP_SLOTS = 12;
+
+// Migração única das advertências que existiam só no navegador (antes da
+// tabela do Supabase) para a nuvem. O flag evita que elas "voltem" a cada load.
+const WARNINGS_MERGE_FLAG = "latam-warnings-merged-v1";
+const legacyWarningIds = new Set<string>();
+
+/**
+ * Mantém as advertências antigas (locais) visíveis enquanto os upserts não
+ * confirmam na nuvem. Some sozinho assim que o Supabase devolve os registros —
+ * e não ressuscita nada que já tenha sido apagado, porque o localStorage é a
+ * fonte: sem linha local, não há o que reenviar.
+ */
+function mergeLegacyWarnings(cloud: GuildWarning[]): GuildWarning[] {
+  if (legacyWarningIds.size === 0) return cloud;
+  const cloudIds = new Set(cloud.map((w) => w.id));
+  const stillMissing = new Set([...legacyWarningIds].filter((id) => !cloudIds.has(id)));
+  if (stillMissing.size === 0) return cloud;
+  const rescued = loadWarnings().filter((w) => stillMissing.has(w.id));
+  return rescued.length > 0 ? [...rescued, ...cloud] : cloud;
+}
 
 function isSessionValid(): boolean {
   try {
@@ -281,9 +304,11 @@ function WhatsAppModal({
   onClose: () => void;
   onApprove: () => void;
 }) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: "Escolher Mensagem" });
   const templates = getWaTemplates(candidate.nick);
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -295,7 +320,7 @@ function WhatsAppModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -315,6 +340,7 @@ function WhatsAppModal({
             </p>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle transition-colors hover:bg-white/5 hover:text-foreground"
           >
@@ -340,7 +366,7 @@ function WhatsAppModal({
                   }
                   onClose();
                 }}
-                className="group flex items-start gap-4 rounded-xl border border-white/8 bg-[#121821] p-4 transition-all hover:border-accent/30 hover:bg-accent/5"
+                className="group flex items-start gap-4 surface-card surface-card-hover p-4 hover:border-accent/30"
               >
                 <span className="text-2xl">{tpl.icon}</span>
                 <div className="flex-1 min-w-0">
@@ -367,7 +393,10 @@ function WhatsAppModal({
 // ─── Add Player Modal ─────────────────────────────────────────────────────────
 
 function parseFichaText(raw: string) {
-  const clean = raw.replace(/[*_#~]/g, "");
+  const clean = raw
+    .replace(/[*~#`]/g, "")
+    .replace(/(^|\s)_+([^_]+)_+([\s:]|$)/g, "$1$2$3");
+
   const lines = clean.split("\n").map((l) => l.trim()).filter(Boolean);
 
   let nick = "";
@@ -383,38 +412,57 @@ function parseFichaText(raw: string) {
   let experienciaDescricao = "";
 
   for (const line of lines) {
-    const lower = line.toLowerCase();
+    const normalizedLine = line.replace(/^_+/, "").replace(/^([a-zA-Z\s]+)_+:/, "$1:");
+    const lower = normalizedLine.toLowerCase();
 
-    if (lower.startsWith("nick:") || lower.startsWith("nickname:")) {
-      nick = line.split(/:(.+)/)[1]?.trim() || "";
-    } else if (lower.startsWith("nome:")) {
-      const val = line.split(/:(.+)/)[1]?.trim() || "";
-      const matchAge = val.match(/(.*?)(?:,\s*(\d{1,2})\s*anos?)?$/i);
-      if (matchAge) {
-        nome = matchAge[1]?.trim() || val;
+    if (lower.startsWith("nick:") || lower.startsWith("nickname:") || lower.startsWith("nick ")) {
+      nick = line.split(/:(.+)/)[1]?.trim() || line.slice(4).trim();
+    } else if (lower.startsWith("nome:") || lower.startsWith("nome ")) {
+      const val = (line.split(/:(.+)/)[1] || line.slice(4)).trim();
+      const matchAge = val.match(
+        /^(.*?)(?:[,\-\/\(\[\{]\s*|\s+)(\d{1,2})\s*(?:anos?|a)?(?:\s*[\)\]\}])?$/i
+      );
+      if (matchAge && Number(matchAge[2]) >= 8 && Number(matchAge[2]) <= 80) {
+        nome = matchAge[1].trim();
         if (matchAge[2]) idade = matchAge[2];
       } else {
         nome = val;
       }
-    } else if (lower.startsWith("idade:")) {
-      const digits = line.replace(/\D/g, "");
-      if (digits) idade = digits;
+    } else if (
+      lower.startsWith("idade:") ||
+      lower.startsWith("idade") ||
+      lower.startsWith("anos:") ||
+      lower.startsWith("age:") ||
+      /^\b(\d{1,2})\s*(?:anos?|a|yo|yr)\b/i.test(lower) ||
+      /^\b(?:tenho\s+)?(\d{1,2})\s*anos\b/i.test(lower)
+    ) {
+      const match = lower.match(/\b(\d{1,2})\b/);
+      if (match && Number(match[1]) >= 8 && Number(match[1]) <= 80) {
+        idade = match[1];
+      }
     } else if (lower.startsWith("cidade:") || lower.startsWith("cidade/estado:")) {
       cidadeEstado = line.split(/:(.+)/)[1]?.trim() || "";
     } else if (
       lower.startsWith("whatsapp:") ||
       lower.startsWith("whats:") ||
       lower.startsWith("zap:") ||
-      lower.startsWith("telefone:")
+      lower.startsWith("telefone:") ||
+      lower.startsWith("tel:")
     ) {
       whatsapp = line.split(/:(.+)/)[1]?.trim() || "";
     } else if (
       lower.startsWith("id:") ||
       lower.startsWith("id da conta:") ||
-      lower.startsWith("id free fire:")
+      lower.startsWith("id free fire:") ||
+      lower.startsWith("uid:") ||
+      lower.startsWith("id ff:")
     ) {
       idConta = line.split(/:(.+)/)[1]?.replace(/\D/g, "") || "";
-    } else if (lower.startsWith("função:") || lower.startsWith("funcao:")) {
+    } else if (
+      lower.startsWith("função:") ||
+      lower.startsWith("funcao:") ||
+      lower.startsWith("funçao:")
+    ) {
       const fVal = lower.split(/:(.+)/)[1]?.trim() || "";
       if (fVal.includes("suporte")) funcao = "suporte";
       else if (fVal.includes("fuzil")) funcao = "fuzileiro";
@@ -426,9 +474,10 @@ function parseFichaText(raw: string) {
     } else if (lower.startsWith("patente:")) {
       const pVal = lower.split(/:(.+)/)[1]?.trim() || "";
       if (pVal.includes("elite")) patenteAtual = "elite";
-      else if (pVal.includes("mestre") || pVal.includes("diamante")) patenteAtual = "diamente_mestre";
-      else if (pVal.includes("platina")) patenteAtual = "platina_diamente";
+      else if (pVal.includes("platina") && pVal.includes("diamante")) patenteAtual = "platina_diamente";
       else if (pVal.includes("ouro")) patenteAtual = "ouro_platina";
+      else if (pVal.includes("platina")) patenteAtual = "platina_diamente";
+      else if (pVal.includes("mestre") || pVal.includes("diamante")) patenteAtual = "diamente_mestre";
       else patenteAtual = "diamente_mestre";
     } else if (lower.startsWith("horário:") || lower.startsWith("horario:")) {
       horarioDisponivel = line.split(/:(.+)/)[1]?.trim() || "";
@@ -446,6 +495,14 @@ function parseFichaText(raw: string) {
   if (!idConta) {
     const idMatch = clean.match(/\b(\d{7,12})\b/);
     if (idMatch) idConta = idMatch[1];
+  }
+  if (!idade || idade === "18") {
+    const ageMatch =
+      clean.match(/\b(\d{1,2})\s*(?:anos?|a|yo|yr|de\s+idade)\b/i) ||
+      clean.match(/(?:idade|age)[:\s\-]+(\d{1,2})\b/i);
+    if (ageMatch && Number(ageMatch[1]) >= 8 && Number(ageMatch[1]) <= 80) {
+      idade = ageMatch[1];
+    }
   }
   if (!whatsapp) {
     const zapMatch = clean.match(/(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?9?\d{4}[-\s]?\d{4}/);
@@ -483,6 +540,7 @@ function AddPlayerModal({
   onClose: () => void;
   onAdd: (c: StoredCandidate) => void;
 }) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: "Colar Ficha Completa" });
   const [pastedText, setPastedText] = useState("");
   const parsed = pastedText.trim() ? parseFichaText(pastedText) : null;
 
@@ -538,6 +596,7 @@ function AddPlayerModal({
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -548,7 +607,7 @@ function AddPlayerModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -567,6 +626,7 @@ function AddPlayerModal({
             </p>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle transition-colors hover:bg-white/5 hover:text-foreground"
           >
@@ -588,7 +648,7 @@ function AddPlayerModal({
 
           <div className="relative">
             <textarea
-              className="w-full rounded-xl border border-white/10 bg-[#121821] p-3 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none resize-none font-mono text-xs"
+              className="surface-inset w-full p-3 text-sm text-foreground placeholder:text-subtle focus:outline-none resize-none font-mono text-xs"
               rows={8}
               placeholder={`Cole aqui o texto ou ficha inteira do jogador...\n\nExemplo:\nNick: LUK4S_FF\nNome: Lucas Souza\nWhatsApp: (11) 98844-2211\nID da conta: 189420392\nFunção: Rush\nPatente: Mestre`}
               value={pastedText}
@@ -664,18 +724,22 @@ function AddPlayerModal({
 
 function CandidateCard({
   candidate,
+  isMember,
   onStatusChange,
   onDelete,
   onNoteChange,
   onWaClick,
   onPromote,
+  onDirectAddMember,
 }: {
   candidate: StoredCandidate;
+  isMember?: boolean;
   onStatusChange: (id: string, status: StoredCandidate["status"]) => void;
   onDelete: (candidate: StoredCandidate) => void;
   onNoteChange: (id: string, note: string) => void;
   onWaClick: (c: StoredCandidate) => void;
   onPromote?: (c: StoredCandidate) => void;
+  onDirectAddMember?: (c: StoredCandidate) => void;
 }) {
   const [editingNote, setEditingNote] = useState(false);
   const [noteText, setNoteText] = useState(candidate.staffNote ?? "");
@@ -711,7 +775,7 @@ function CandidateCard({
   const patenteColor = PATENTE_COLORS[candidate.patenteAtual] ?? "text-slate-400";
 
   return (
-    <div className="rounded-xl border border-white/8 bg-[#0e131b] p-5 transition-all hover:border-white/12">
+    <div className="surface-card surface-card-hover p-5">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
         {/* ── Left ── */}
         <div className="flex-1 min-w-0">
@@ -787,7 +851,7 @@ function CandidateCard({
           {/* Historical Experience */}
           {candidate.experienciaCompetitiva === "sim" &&
             candidate.experienciaDescricao && (
-              <div className="mb-3 rounded-lg border border-white/6 bg-[#121821] px-3 py-2.5">
+              <div className="surface-inset mb-3 px-3 py-2.5">
                 <p className="mb-1 text-[10px] uppercase tracking-widest text-accent">
                   Histórico Competitivo
                 </p>
@@ -850,17 +914,35 @@ function CandidateCard({
 
         {/* ── Right ── */}
         <div className="flex shrink-0 flex-row flex-wrap gap-2 sm:flex-col sm:items-stretch">
-          {candidate.status === "aprovado" && onPromote && (
+          {isMember ? (
+            <Button
+              className="gap-2 border border-emerald-500/30 bg-emerald-500/10 py-2 text-sm text-emerald-400 hover:bg-emerald-500/20 rounded-xl cursor-pointer transition-all shadow-sm"
+              variant="ghost"
+              onClick={() => {
+                playClickSound();
+                onPromote?.(candidate);
+              }}
+              title="Jogador já está no Roster Oficial de Membros. Clique para gerenciar cargo/line."
+            >
+              <UserCheck size={14} />
+              Membro Oficial
+            </Button>
+          ) : (
             <Button
               className="gap-2 border border-accent/40 bg-accent/15 py-2 text-sm text-accent hover:bg-accent/25 rounded-xl cursor-pointer transition-all shadow-sm"
               variant="ghost"
               onClick={() => {
                 playClickSound();
-                onPromote(candidate);
+                if (onDirectAddMember) {
+                  onDirectAddMember(candidate);
+                } else if (onPromote) {
+                  onPromote(candidate);
+                }
               }}
+              title="Adicionar automaticamente à lista oficial de membros"
             >
-              <Trophy size={14} />
-              Promover a Membro
+              <UserPlus size={14} />
+              Adicionar a Membro
             </Button>
           )}
           <Button
@@ -873,7 +955,7 @@ function CandidateCard({
           </Button>
           <Button
             variant="ghost"
-            className="gap-2 border border-white/10 bg-[#121821] py-2 text-sm text-subtle hover:text-foreground hover:border-white/20 rounded-xl cursor-pointer transition-all shadow-sm"
+            className="surface-btn gap-2 rounded-xl py-2 text-sm text-subtle hover:text-foreground cursor-pointer"
             onClick={copyFicha}
           >
             <Copy size={14} />
@@ -881,14 +963,14 @@ function CandidateCard({
           </Button>
 
           {/* Status Actions */}
-          <div className="flex items-center justify-between gap-1 rounded-xl border border-white/10 bg-[#121821] px-2 py-1.5 shadow-sm">
+          <div className="surface-inset flex items-center justify-between gap-1 px-2 py-1.5">
             <button
               title="Aprovar"
               onClick={() => {
                 playApproveSound();
                 onStatusChange(candidate.id, "aprovado");
               }}
-              className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+              className={`rounded-lg p-1.5 min-h-10 min-w-10 transition-colors cursor-pointer lg:min-h-0 lg:min-w-0 ${
                 candidate.status === "aprovado"
                   ? "text-emerald-400 bg-emerald-500/15"
                   : "text-subtle hover:text-emerald-400 hover:bg-white/5"
@@ -902,7 +984,7 @@ function CandidateCard({
                 playClickSound();
                 onStatusChange(candidate.id, "pendente");
               }}
-              className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+              className={`rounded-lg p-1.5 min-h-10 min-w-10 transition-colors cursor-pointer lg:min-h-0 lg:min-w-0 ${
                 candidate.status === "pendente"
                   ? "text-amber-400 bg-amber-500/15"
                   : "text-subtle hover:text-amber-400 hover:bg-white/5"
@@ -916,7 +998,7 @@ function CandidateCard({
                 playDenySound();
                 onStatusChange(candidate.id, "recusado");
               }}
-              className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+              className={`rounded-lg p-1.5 min-h-10 min-w-10 transition-colors cursor-pointer lg:min-h-0 lg:min-w-0 ${
                 candidate.status === "recusado"
                   ? "text-red-400 bg-red-500/15"
                   : "text-subtle hover:text-red-400 hover:bg-white/5"
@@ -1017,7 +1099,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
       style={gridStyle}
     >
       {/* Header */}
-      <header className="flex items-center justify-between border-b border-white/8 px-6 py-4">
+      <header className="topbar-3d flex items-center justify-between px-6 py-4">
         <div className="flex items-center gap-2">
           <img src="/latam-mark.webp" alt={`${GUILD_NAME}${GUILD_MARK}`} className="h-7 w-auto" />
           <span className="font-display text-xl text-silver">
@@ -1073,7 +1155,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
             onSubmit={handleSubmit}
             animate={shaking ? { x: [0, -8, 8, -6, 6, -3, 3, 0] } : { x: 0 }}
             transition={{ duration: 0.5, ease: "easeInOut" }}
-            className="space-y-4"
+            className="panel-raised space-y-4 p-5"
           >
             {/* Password field */}
             <div className="relative">
@@ -1086,7 +1168,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={locked}
                 placeholder="••••••••••"
-                className="w-full rounded-xl border border-white/10 bg-[#121821] py-3 pl-10 pr-10 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+                className="surface-inset w-full py-3 pl-10 pr-10 text-sm text-foreground placeholder:text-subtle focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                 autoComplete="current-password"
               />
               <button
@@ -1101,7 +1183,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
             {/* Lockout countdown */}
             {locked && (
-              <div className="rounded-lg border border-red-500/20 bg-red-500/5 px-4 py-3 text-center">
+              <div className="surface-inset border-red-500/25 px-4 py-3 text-center">
                 <p className="text-xs text-red-400">
                   Acesso bloqueado. Aguarde{" "}
                   <span className="font-mono font-bold">{countdown}s</span>
@@ -1286,9 +1368,44 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
     fetchWarningsSupabase()
       .then((data) => {
-        if (isMounted && data) {
-          setWarnings(data);
+        if (!isMounted || !data) return;
+
+        // Migração única: sobe pra nuvem as advertências antigas que só
+        // existiam neste navegador (localStorage), sem duplicar as que já estão lá.
+        let localOnly: GuildWarning[] = [];
+        try {
+          if (localStorage.getItem(WARNINGS_MERGE_FLAG) !== "1") {
+            const cloudIds = new Set(data.map((w) => w.id));
+            localOnly = loadWarnings().filter((w) => !cloudIds.has(w.id));
+          }
+        } catch (err) {
+          console.warn("[Admin] Migração de advertências locais falhou:", err);
         }
+
+        if (localOnly.length === 0) {
+          setWarnings(mergeLegacyWarnings(data));
+          return;
+        }
+
+        localOnly.forEach((w) => legacyWarningIds.add(w.id));
+        setWarnings([...localOnly, ...data]);
+
+        void Promise.allSettled(localOnly.map((w) => upsertWarningSupabase(w))).then(
+          async () => {
+            // Só marca como migrado depois de confirmar que a nuvem recebeu tudo.
+            const confirm = await fetchWarningsSupabase();
+            if (!confirm || !isMounted) return;
+            const ids = new Set(confirm.map((w) => w.id));
+            if (!localOnly.every((w) => ids.has(w.id))) return;
+            try {
+              localStorage.setItem(WARNINGS_MERGE_FLAG, "1");
+            } catch (err) {
+              console.warn("[Admin] Não deu pra salvar o flag da migração:", err);
+            }
+            legacyWarningIds.clear();
+            setWarnings(confirm);
+          },
+        );
       })
       .catch((err) => {
         console.warn("[Admin] Advertências Supabase (usando local):", err?.message);
@@ -1305,7 +1422,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
         () => {
           fetchWarningsSupabase()
             .then((data) => {
-              if (isMounted && data) setWarnings(data);
+              if (isMounted && data) setWarnings(mergeLegacyWarnings(data));
             })
             .catch(() => {});
         },
@@ -1325,7 +1442,51 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
   useEffect(() => saveWarnings(warnings), [warnings]);
 
 
+  function addCandidateToMembers(
+    c: StoredCandidate,
+    customCargo?: GuildCargo,
+    lineId?: string,
+  ): GuildMember {
+    const existing = members.find(
+      (m) =>
+        m.idConta === c.idConta ||
+        (m.nick && c.nick && m.nick.trim().toLowerCase() === c.nick.trim().toLowerCase()),
+    );
+
+    if (existing) {
+      return existing;
+    }
+
+    const newMember: GuildMember = {
+      id: `mem-${c.id || Date.now()}`,
+      nick: c.nick,
+      nome: c.nome || c.nick,
+      idade: c.idade || undefined,
+      idConta: c.idConta,
+      whatsapp: c.whatsapp,
+      cargo: customCargo || "membro",
+      funcao: c.funcao || "rush",
+      patente: c.patenteAtual || "diamente_mestre",
+      lineId: lineId || undefined,
+      status: "ativo",
+      entrouEm: new Date().toLocaleDateString("pt-BR", {
+        month: "2-digit",
+        year: "numeric",
+      }),
+      nota: c.staffNote || "Aprovado via recrutamento",
+    };
+
+    setMembers((prev) => [newMember, ...prev]);
+    if (isSupabaseConfigured) {
+      upsertMemberSupabase(newMember).catch((e) =>
+        console.warn("Erro ao salvar membro no Supabase:", e),
+      );
+    }
+    return newMember;
+  }
+
   function updateStatus(id: string, status: StoredCandidate["status"]) {
+    const candidate = candidates.find((c) => c.id === id);
     setCandidates((prev) =>
       prev.map((c) => (c.id === id ? { ...c, status } : c)),
     );
@@ -1335,13 +1496,29 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
       );
     }
     if (status === "aprovado") {
-      toast.success("Candidato aprovado p/ teste.");
       playApproveSound();
+      if (candidate) {
+        addCandidateToMembers(candidate);
+        toast.success(`${candidate.nick} aprovado e adicionado aos Membros!`);
+      } else {
+        toast.success("Candidato aprovado p/ teste.");
+      }
     } else if (status === "recusado") {
       toast.error("Candidato recusado.");
       playDenySound();
     } else {
       toast.info("Status atualizado para Em Análise.");
+      playClickSound();
+    }
+  }
+
+  function handleDirectAddMember(c: StoredCandidate) {
+    playApproveSound();
+    if (c.status !== "aprovado") {
+      updateStatus(c.id, "aprovado");
+    } else {
+      addCandidateToMembers(c);
+      toast.success(`${c.nick} adicionado aos Membros!`);
     }
   }
 
@@ -1469,22 +1646,30 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
   function handlePromoteCandidate(c: StoredCandidate) {
     playClickSound();
+    const existing = members.find(
+      (m) =>
+        m.idConta === c.idConta ||
+        (m.nick && c.nick && m.nick.trim().toLowerCase() === c.nick.trim().toLowerCase()),
+    );
+
     setMemberModal({
       isOpen: true,
-      initialData: {
-        id: `mem-${Date.now()}`,
-        nick: c.nick,
-        nome: c.nome || "",
-        idade: c.idade || "",
-        idConta: c.idConta,
-        whatsapp: c.whatsapp,
-        cargo: "titular",
-        funcao: c.funcao || "rush",
-        patente: c.patenteAtual || "diamente_mestre",
-        status: "ativo",
-        entrouEm: "Recém-Aprovado",
-        nota: c.staffNote || "Promovido via recrutamento",
-      },
+      initialData: existing
+        ? existing
+        : {
+            id: `mem-${c.id || Date.now()}`,
+            nick: c.nick,
+            nome: c.nome || "",
+            idade: c.idade || "",
+            idConta: c.idConta,
+            whatsapp: c.whatsapp,
+            cargo: "membro",
+            funcao: c.funcao || "rush",
+            patente: c.patenteAtual || "diamente_mestre",
+            status: "ativo",
+            entrouEm: "Recém-Aprovado",
+            nota: c.staffNote || "Promovido via recrutamento",
+          },
     });
   }
 
@@ -1638,7 +1823,6 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
   const emAnalise = candidates.filter((c) => c.status === "pendente").length;
   const aprovados = candidates.filter((c) => c.status === "aprovado").length;
   const recusados = candidates.filter((c) => c.status === "recusado").length;
-  const vagasLivres = Math.max(0, LINEUP_SLOTS - aprovados);
 
   // Filter + sort
   const filtered = candidates
@@ -1658,8 +1842,15 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     })
     .sort((a, b) => {
       if (sortBy === "nick") return a.nick.localeCompare(b.nick);
-      if (sortBy === "oldest") return (a.submittedAt ?? "").localeCompare(b.submittedAt ?? "");
-      return (b.submittedAt ?? "").localeCompare(a.submittedAt ?? "");
+      const timeA = parseDateTimestamp(a.submittedAt, a.id);
+      const timeB = parseDateTimestamp(b.submittedAt, b.id);
+      if (sortBy === "oldest") {
+        if (timeA !== timeB) return timeA - timeB;
+        return (a.id ?? "").localeCompare(b.id ?? "");
+      }
+      // "newest" (padrão): candidatos mais recentes sempre no topo!
+      if (timeA !== timeB) return timeB - timeA;
+      return (b.id ?? "").localeCompare(a.id ?? "");
     });
 
   const tabs: { value: FilterStatus; label: string; count: number }[] = [
@@ -1670,16 +1861,15 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
   ];
 
   const selectClass =
-    "rounded-xl border border-white/10 bg-[#121821] px-3.5 py-2 text-xs font-medium text-foreground focus:border-accent/50 focus:outline-none cursor-pointer transition-all hover:border-white/20 shadow-sm";
+    "surface-inset px-3.5 py-2 text-xs font-medium text-foreground focus:outline-none cursor-pointer hover:border-white/20";
 
   return (
     <div className="min-h-screen page-bg">
       {/* ── Topbar ── */}
-      <header className="sticky top-0 z-30 border-b border-white/8 bg-[#07090e]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3">
+      <header className="topbar-3d sticky top-0 z-30">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
           {/* Logo & Navigation Tabs */}
-          <div className="flex items-center gap-2 sm:gap-4">
-            <Link to="/" className="flex items-center gap-2 group shrink-0">
+          <Link to="/" className="group order-1 flex min-h-11 min-w-11 shrink-0 items-center gap-2 lg:min-h-0 lg:min-w-0">
               <img
                 src="/latam-mark.webp"
                 alt={`${GUILD_NAME}${GUILD_MARK}`}
@@ -1691,15 +1881,15 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
             </Link>
 
             {/* Nav Section Tabs */}
-            <div className="flex items-center gap-1 rounded-xl border border-white/8 bg-[#121821] p-1">
+            <div className="surface-inset tab-strip order-3 flex w-full items-center gap-1 overflow-x-auto p-1 lg:order-2 lg:mr-auto lg:w-auto lg:overflow-visible">
               <button
                 onClick={() => {
                   playClickSound();
                   setActiveSection("candidaturas");
                 }}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all ${
+                className={`flex items-center gap-1.5 min-h-11 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all lg:min-h-0 ${
                   activeSection === "candidaturas"
-                    ? "bg-accent/15 text-accent shadow-sm border border-accent/30"
+                    ? "tab-3d-active text-accent border border-accent/30"
                     : "text-subtle hover:text-foreground"
                 }`}
               >
@@ -1716,9 +1906,9 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                   playClickSound();
                   setActiveSection("lines");
                 }}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all ${
+                className={`flex items-center gap-1.5 min-h-11 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all lg:min-h-0 ${
                   activeSection === "lines"
-                    ? "bg-accent/15 text-accent shadow-sm border border-accent/30"
+                    ? "tab-3d-active text-accent border border-accent/30"
                     : "text-subtle hover:text-foreground"
                 }`}
               >
@@ -1734,9 +1924,9 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                   playClickSound();
                   setActiveSection("membros");
                 }}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all ${
+                className={`flex items-center gap-1.5 min-h-11 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all lg:min-h-0 ${
                   activeSection === "membros"
-                    ? "bg-accent/15 text-accent shadow-sm border border-accent/30"
+                    ? "tab-3d-active text-accent border border-accent/30"
                     : "text-subtle hover:text-foreground"
                 }`}
               >
@@ -1752,9 +1942,9 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                   playClickSound();
                   setActiveSection("advertencias");
                 }}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all ${
+                className={`flex items-center gap-1.5 min-h-11 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all lg:min-h-0 ${
                   activeSection === "advertencias"
-                    ? "bg-red-500/15 text-red-400 shadow-sm border border-red-500/30"
+                    ? "tab-3d-active text-red-400 border border-red-500/30"
                     : "text-subtle hover:text-foreground"
                 }`}
               >
@@ -1772,17 +1962,16 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                 )}
               </button>
             </div>
-          </div>
 
           {/* Right actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="order-2 flex shrink-0 items-center gap-2 lg:order-3">
             {/* Botão Global de Gerar Link pra Membro */}
             <button
               onClick={() => {
                 playClickSound();
                 setShowLinkMemberModal(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/60 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 text-xs font-bold text-cyan-300 shadow-[0_0_15px_rgba(0,180,255,0.25)] transition-all cursor-pointer"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-cyan-400/60 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-1.5 text-xs font-bold text-cyan-300 shadow-[0_0_15px_rgba(0,180,255,0.25)] transition-all cursor-pointer lg:min-h-0"
               title="Gerar link para membros preencherem seus dados"
             >
               <Link2 size={14} className="text-cyan-400" />
@@ -1796,7 +1985,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                 const m = toggleSound();
                 setMuted(m);
               }}
-              className="rounded-xl p-2 text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl p-2 text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer lg:min-h-0 lg:min-w-0"
               title={muted ? "Ativar som" : "Silenciar"}
             >
               {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
@@ -1814,7 +2003,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                 onLogout();
                 toast.info("Sessão encerrada.");
               }}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-subtle transition-colors hover:bg-white/5 hover:text-foreground"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer lg:min-h-0 lg:min-w-0"
+              aria-label="Sair"
             >
               <LogOut size={14} />
               <span className="hidden sm:inline">Sair</span>
@@ -1839,17 +2029,6 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => {
-                    playClickSound();
-                    setShowLinkMemberModal(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-[#121821] hover:bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-400 transition-all cursor-pointer shadow-sm"
-                >
-                  <Link2 size={13} />
-                  <span>Gerar Link pra Membro</span>
-                </button>
-
                 {isSupabaseConfigured ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400">
                     <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -1868,62 +2047,22 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
             </div>
 
             {/* ── Stat Cards ── */}
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {/* Total */}
-              <div className="rounded-xl border border-white/8 bg-[#0e131b] p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <p className="text-xs uppercase tracking-widest text-subtle">
-                    Total Inscritos
-                  </p>
-                  <Users size={15} className="text-subtle" />
-                </div>
-                <p className="font-display text-4xl text-foreground">{total}</p>
-              </div>
+            <div className="depth-scene grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <StatCard label="Total Inscritos" icon={Users} value={total} />
 
-              {/* Em Análise */}
-              <div className="rounded-xl border border-amber-500/15 bg-[#0e131b] p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <p className="text-xs uppercase tracking-widest text-subtle">
-                    Em Análise
-                  </p>
-                  <Clock size={15} className="text-amber-400" />
-                </div>
-                <p className="font-display text-4xl text-amber-400">{emAnalise}</p>
-              </div>
+              <StatCard
+                label="Em Análise"
+                icon={Clock}
+                value={emAnalise}
+                accent="amber"
+              />
 
-              {/* Aprovados */}
-              <div className="rounded-xl border border-emerald-500/15 bg-[#0e131b] p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <p className="text-xs uppercase tracking-widest text-subtle">
-                    Aprovados p/ Teste
-                  </p>
-                  <Trophy size={15} className="text-emerald-400" />
-                </div>
-                <p className="font-display text-4xl text-emerald-400">{aprovados}</p>
-              </div>
-
-              {/* Vagas */}
-              <div className="rounded-xl border border-accent/15 bg-[#0e131b] p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <p className="text-xs uppercase tracking-widest text-subtle">
-                    Vagas da Line-up
-                  </p>
-                  <Swords size={15} className="text-accent" />
-                </div>
-                <div className="flex items-baseline gap-1 mb-2">
-                  <span className="font-display text-4xl text-accent">{aprovados}</span>
-                  <span className="text-sm font-semibold text-subtle">/ {LINEUP_SLOTS}</span>
-                </div>
-                <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden mb-2">
-                  <div
-                    className="bg-accent h-full rounded-full transition-all duration-300"
-                    style={{ width: `${Math.min(100, (aprovados / LINEUP_SLOTS) * 100)}%` }}
-                  />
-                </div>
-                <p className="text-[11px] text-subtle">
-                  {vagasLivres} vaga{vagasLivres !== 1 ? "s" : ""} livre{vagasLivres !== 1 ? "s" : ""}
-                </p>
-              </div>
+              <StatCard
+                label="Aprovados p/ Teste"
+                icon={Trophy}
+                value={aprovados}
+                accent="emerald"
+              />
             </div>
 
             {/* ── Search + Filters ── */}
@@ -1939,10 +2078,11 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                   placeholder="Buscar por nick, nome ou cidade..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full rounded-xl border border-white/10 bg-[#121821] py-2 pl-8 pr-8 text-xs text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none transition-colors"
+                  className="surface-inset w-full py-2 pl-8 pr-8 text-xs text-foreground placeholder:text-subtle focus:outline-none"
                 />
                 {search && (
                   <button
+                    aria-label="Limpar busca"
                     onClick={() => setSearch("")}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-subtle hover:text-foreground cursor-pointer"
                   >
@@ -1952,7 +2092,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
               </div>
 
               {/* Status tabs */}
-              <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#121821] p-1">
+              <div className="surface-inset tab-strip flex max-w-full items-center gap-1 overflow-x-auto p-1">
                 {tabs.map((tab) => (
                   <button
                     key={tab.value}
@@ -1960,7 +2100,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                       playClickSound();
                       setFilterStatus(tab.value);
                     }}
-                    className={`flex items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                    className={`flex items-center gap-1.5 min-h-11 rounded-lg px-2.5 sm:px-3 py-1.5 text-xs font-semibold transition-all lg:min-h-0 cursor-pointer ${
                       filterStatus === tab.value
                         ? "bg-accent text-accent-foreground shadow-sm"
                         : "text-subtle hover:text-foreground"
@@ -2014,7 +2154,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
               {/* Export CSV Button */}
               <button
                 onClick={exportCsv}
-                className="rounded-xl border border-white/10 bg-[#121821] p-2 text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer shrink-0"
+                className="surface-btn inline-flex min-h-11 min-w-11 items-center justify-center rounded-xl p-2 text-subtle hover:text-foreground cursor-pointer shrink-0 lg:min-h-0 lg:min-w-0"
                 title="Exportar CSV"
               >
                 <Download size={15} />
@@ -2026,7 +2166,7 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                   playClickSound();
                   setShowAddModal(true);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-[#121821] hover:bg-accent/15 px-3.5 py-2 text-xs font-semibold text-accent transition-all shadow-sm hover:border-accent/50 cursor-pointer shrink-0"
+                className="surface-btn inline-flex min-h-11 items-center gap-1.5 rounded-xl border-accent/30 px-3.5 py-2 text-xs font-semibold text-accent hover:border-accent/50 cursor-pointer shrink-0 lg:min-h-0"
               >
                 <ClipboardPaste size={14} />
                 <span>Colar Ficha</span>
@@ -2041,20 +2181,29 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
                   <p className="text-subtle">Nenhum candidato encontrado.</p>
                 </div>
               ) : (
-                filtered.map((c) => (
-                  <CandidateCard
-                    key={c.id}
-                    candidate={c}
-                    onStatusChange={updateStatus}
-                    onDelete={(cand) => setCandidateToDelete(cand)}
-                    onNoteChange={updateNote}
-                    onWaClick={(cand) => {
-                      playClickSound();
-                      setWaCandidate(cand);
-                    }}
-                    onPromote={handlePromoteCandidate}
-                  />
-                ))
+                filtered.map((c) => {
+                  const isMember = members.some(
+                    (m) =>
+                      m.idConta === c.idConta ||
+                      (m.nick && c.nick && m.nick.trim().toLowerCase() === c.nick.trim().toLowerCase()),
+                  );
+                  return (
+                    <CandidateCard
+                      key={c.id}
+                      candidate={c}
+                      isMember={isMember}
+                      onStatusChange={updateStatus}
+                      onDelete={(cand) => setCandidateToDelete(cand)}
+                      onNoteChange={updateNote}
+                      onWaClick={(cand) => {
+                        playClickSound();
+                        setWaCandidate(cand);
+                      }}
+                      onPromote={handlePromoteCandidate}
+                      onDirectAddMember={handleDirectAddMember}
+                    />
+                  );
+                })
               )}
             </div>
           </>
@@ -2215,6 +2364,14 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
 function AdminPage() {
   const [authed, setAuthed] = useState(() => isSessionValid());
+  // O SSR não enxerga o sessionStorage, então o 1º render do cliente precisa
+  // ser igual ao do servidor (tela de login). Só depois do mount aplicamos a
+  // sessão real — assim não há erro de hidratação ao recarregar logado.
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    setHydrated(true);
+  }, []);
 
   // Expose displayValue to suppress unused import warning (it's part of required imports)
   void displayValue;
@@ -2223,7 +2380,7 @@ function AdminPage() {
   void SIM_NAO;
   void HORAS_DISPONIBILIDADE;
 
-  if (!authed) {
+  if (!hydrated || !authed) {
     return <LoginScreen onLogin={() => setAuthed(true)} />;
   }
   return <Dashboard onLogout={() => setAuthed(false)} />;

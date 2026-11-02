@@ -61,18 +61,20 @@ export function TiltCard({
       )}
       {...(props as any)}
     >
-      {/* Glare Specular Highlight */}
-      <motion.div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-30 rounded-[inherit] transition-opacity duration-300 opacity-0 group-hover:opacity-100"
-        style={{
-          background: `radial-gradient(circle 280px at 50% 50%, rgba(255,255,255,${glareOpacity}), transparent 80%)`,
-          left: useTransform(glareX, (val) => `calc(${val} - 140px)`),
-          top: useTransform(glareY, (val) => `calc(${val} - 140px)`),
-          width: "280px",
-          height: "280px",
-        }}
-      />
+      {/* Glare Specular Highlight — recortado pelo card para não estourar o layout */}
+      <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden rounded-[inherit]">
+        <motion.div
+          aria-hidden="true"
+          className="absolute rounded-[inherit] opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+          style={{
+            background: `radial-gradient(circle 280px at 50% 50%, rgba(255,255,255,${glareOpacity}), transparent 80%)`,
+            left: useTransform(glareX, (val) => `calc(${val} - 140px)`),
+            top: useTransform(glareY, (val) => `calc(${val} - 140px)`),
+            width: "280px",
+            height: "280px",
+          }}
+        />
+      </div>
       {children}
     </motion.div>
   );

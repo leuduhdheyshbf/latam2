@@ -21,9 +21,12 @@
   --color-foreground: #e8eef6;
   --color-card: #0e131b;
   --color-card-2: #121821;
+  --color-card-3: #171f2b;
   --color-muted: #8b9aab;
   --color-muted-foreground: #8b9aab;
-  --color-subtle: #647487;
+  /* #788799: cinza-azulado secundário que ainda passa WCAG AA (≥4.5) nos fundos
+     card/card-2/card-3; #647487 ficava em 3.7–3.9 e prejudicava os rótulos. */
+  --color-subtle: #788799;
   --color-accent: #00b4ff;
   --color-accent-hover: #3cc6ff;
   --color-accent-foreground: #031018;
@@ -44,6 +47,14 @@
   --shadow-border: 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-border-hover: 0 0 0 1px rgba(255, 255, 255, 0.14);
   --shadow-accent: 0 0 0 1px color-mix(in oklab, var(--color-accent) 55%, transparent);
+
+  /* Escala de elevação — profundidade 3D real (luz vinda de cima) */
+  --shadow-elev-1: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 26px -18px rgba(0, 0, 0, 0.9);
+  --shadow-elev-2: 0 2px 4px rgba(0, 0, 0, 0.5), 0 22px 44px -22px rgba(0, 0, 0, 0.95);
+  --shadow-elev-3: 0 10px 20px -10px rgba(0, 0, 0, 0.6), 0 48px 90px -36px rgba(0, 0, 0, 1);
+  --bevel-top: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --bevel-bottom: inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+  --shadow-well: inset 0 2px 8px rgba(0, 0, 0, 0.55), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -101,6 +112,14 @@
   ::selection {
     background: color-mix(in oklab, var(--color-accent) 35%, transparent);
     color: var(--color-foreground);
+  }
+
+  /* Foco visível para navegação por teclado. O :where() mantém a
+     especificidade em 0, então estilos próprios (.field-control, botões)
+     continuam podendo sobrescrever. */
+  :where(button, a, [role="button"], input, select, textarea, summary):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
 }
 
@@ -540,6 +559,237 @@
     transition: transform var(--motion-fast) var(--ease-smooth-out);
   }
 
+  /* ── Camada 3D ────────────────────────────────────────────────────────────
+     Superfícies com profundidade real: gradiente de luz vinda de cima, chanfro
+     superior (bevel), sombra de contato e ambiente. Uma fonte de verdade para
+     toda a área administrativa. */
+
+  /* Cena: dá perspectiva aos filhos que usam translateZ */
+  .depth-scene {
+    perspective: 1200px;
+    perspective-origin: 50% 10%;
+  }
+
+  /* Planos de paralaxe (só têm efeito dentro de um ancestral com perspectiva) */
+  .depth-1 {
+    transform: translateZ(16px);
+  }
+
+  .depth-2 {
+    transform: translateZ(32px);
+  }
+
+  /* Cartão padrão — elevação 1 */
+  .surface-card {
+    position: relative;
+    border-radius: var(--radius-xl);
+    border: 1px solid color-mix(in oklab, var(--color-foreground) 8%, transparent);
+    background-color: var(--color-card);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-foreground) 5%, var(--color-card)) 0%,
+      var(--color-card) 46%,
+      color-mix(in oklab, #000 26%, var(--color-card)) 100%
+    );
+    box-shadow: var(--bevel-top), var(--bevel-bottom), var(--shadow-elev-1);
+    transform-style: preserve-3d;
+    transition:
+      transform var(--motion-fast) var(--ease-out),
+      box-shadow var(--motion-fast) var(--ease-out),
+      border-color var(--motion-fast) var(--ease-out);
+  }
+
+  /* Cartão interativo — sobe e projeta sombra no hover */
+  .surface-card-hover:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in oklab, var(--color-foreground) 15%, transparent);
+    box-shadow: var(--bevel-top), var(--bevel-bottom), var(--shadow-elev-2);
+  }
+
+  /* KPI com acento — o `--stat-accent` pinta o fio de luz e o brilho ambiente */
+  .surface-stat {
+    --stat-accent: var(--color-silver);
+    position: relative;
+    border-radius: var(--radius-xl);
+    border: 1px solid color-mix(in oklab, var(--color-foreground) 8%, transparent);
+    background-color: var(--color-card);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--stat-accent) 8%, var(--color-card)) 0%,
+      color-mix(in oklab, var(--stat-accent) 2%, var(--color-card)) 34%,
+      color-mix(in oklab, #000 28%, var(--color-card)) 100%
+    );
+    box-shadow: var(--bevel-top), var(--bevel-bottom), var(--shadow-elev-1);
+    transform-style: preserve-3d;
+    transition:
+      transform var(--motion-fast) var(--ease-out),
+      box-shadow var(--motion-fast) var(--ease-out),
+      border-color var(--motion-fast) var(--ease-out);
+  }
+
+  /* fio de luz superior na cor do KPI */
+  .surface-stat::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 12%;
+    right: 12%;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      color-mix(in oklab, var(--stat-accent) 80%, transparent),
+      transparent
+    );
+  }
+
+  /* brilho ambiente no canto superior — atrás do conteúdo */
+  .surface-stat::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: radial-gradient(
+      120% 90% at 100% 0%,
+      color-mix(in oklab, var(--stat-accent) 18%, transparent),
+      transparent 62%
+    );
+  }
+
+  /* Realce no hover: o tilt já vem do TiltCard, aqui só acende borda e sombra */
+  .surface-stat:hover {
+    border-color: color-mix(in oklab, var(--stat-accent) 32%, transparent);
+    box-shadow: var(--bevel-top), var(--bevel-bottom), var(--shadow-elev-2);
+  }
+
+  .surface-stat--muted {
+    --stat-accent: var(--color-silver);
+  }
+
+  .surface-stat--accent {
+    --stat-accent: var(--color-accent);
+  }
+
+  .surface-stat--emerald {
+    --stat-accent: var(--color-emerald-400);
+  }
+
+  .surface-stat--amber {
+    --stat-accent: var(--color-amber-400);
+  }
+
+  .surface-stat--orange {
+    --stat-accent: var(--color-orange-400);
+  }
+
+  .surface-stat--rose {
+    --stat-accent: var(--color-rose-400);
+  }
+
+  /* Painel elevado — modais e caixas de destaque */
+  .panel-raised {
+    position: relative;
+    border-radius: var(--radius-2xl);
+    border: 1px solid color-mix(in oklab, var(--color-foreground) 12%, transparent);
+    background-color: var(--color-card);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-foreground) 7%, var(--color-card-2)) 0%,
+      var(--color-card) 32%,
+      color-mix(in oklab, #000 22%, var(--color-card)) 100%
+    );
+    box-shadow: var(--bevel-top), var(--shadow-elev-3);
+    transform-style: preserve-3d;
+  }
+
+  /* Poço — campos, barras segmentadas e áreas "afundadas" */
+  .surface-inset {
+    border-radius: var(--radius-xl);
+    border: 1px solid color-mix(in oklab, var(--color-foreground) 7%, transparent);
+    background-color: var(--color-card-2);
+    background-image: linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.42),
+      rgba(0, 0, 0, 0.04)
+    );
+    box-shadow: var(--shadow-well);
+    transition:
+      border-color var(--motion-quick) var(--ease-out),
+      box-shadow var(--motion-quick) var(--ease-out);
+  }
+
+  .surface-inset:focus-within {
+    border-color: color-mix(in oklab, var(--color-accent) 45%, transparent);
+    box-shadow: var(--shadow-well), 0 0 0 3px color-mix(in oklab, var(--color-accent) 14%, transparent);
+  }
+
+  /* Botão elevado — pressiona de verdade ao clicar */
+  .surface-btn {
+    border: 1px solid color-mix(in oklab, var(--color-foreground) 10%, transparent);
+    background-color: var(--color-card-2);
+    background-image: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.055),
+      rgba(255, 255, 255, 0) 55%,
+      rgba(0, 0, 0, 0.28)
+    );
+    box-shadow: var(--bevel-top), 0 1px 2px rgba(0, 0, 0, 0.5);
+    transition:
+      transform var(--motion-quick) var(--ease-out),
+      box-shadow var(--motion-quick) var(--ease-out),
+      border-color var(--motion-quick) var(--ease-out);
+  }
+
+  .surface-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), var(--shadow-elev-2);
+  }
+
+  .surface-btn:active {
+    transform: translateY(0);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Barra superior com profundidade e desfoque */
+  .topbar-3d {
+    background-color: color-mix(in oklab, var(--color-background) 88%, transparent);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-card-2) 55%, transparent) 0%,
+      transparent 100%
+    );
+    backdrop-filter: blur(16px) saturate(140%);
+    box-shadow:
+      inset 0 -1px 0 rgba(255, 255, 255, 0.05),
+      0 12px 32px -22px rgba(0, 0, 0, 0.95);
+  }
+
+  /* Faixa de abas rolável no mobile, sem barra visível */
+  .tab-strip {
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+
+  .tab-strip::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Aba/pílula ativa — relevo sutil */
+  .tab-3d-active {
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-accent) 26%, transparent),
+      color-mix(in oklab, var(--color-accent) 12%, transparent)
+    );
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.16),
+      0 1px 3px rgba(0, 0, 0, 0.5),
+      0 0 14px -4px color-mix(in oklab, var(--color-accent) 45%, transparent);
+  }
+
   [data-sonner-toast] {
     background: var(--color-card) !important;
     border: 0 !important;
@@ -582,8 +832,21 @@
   .option-card,
   .pillar-card,
   .progress-fill,
+  .surface-card,
+  .surface-card-hover,
+  .surface-stat,
+  .surface-stat-hover,
+  .surface-inset,
+  .surface-btn,
   button {
     animation: none !important;
     transition: none !important;
+  }
+
+  .surface-card-hover:hover,
+  .surface-stat-hover:hover,
+  .surface-btn:hover,
+  .surface-btn:active {
+    transform: none !important;
   }
 }

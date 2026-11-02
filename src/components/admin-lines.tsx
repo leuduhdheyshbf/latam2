@@ -22,8 +22,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { StatCard } from "@/components/ui/stat-card";
 import { maskPlayerId } from "@/lib/masks";
 import { playApproveSound, playClickSound, playDenySound } from "@/lib/sound";
+import { useModalA11y } from "@/lib/use-modal-a11y";
 import {
   CARGO_CONFIG,
   type GuildLine,
@@ -141,66 +143,38 @@ export function LinesView({
   return (
     <div className="space-y-6">
       {/* ── KPI Cards ── */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {/* Total Lines */}
-        <div className="rounded-xl border border-white/8 bg-[#0e131b] p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Lines Ativas
-            </p>
-            <Swords size={15} className="text-accent" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <p className="font-display text-4xl text-foreground">{totalLines}</p>
-            <span className="text-xs text-subtle">esquadrões</span>
-          </div>
-        </div>
+      <div className="depth-scene grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label="Lines Ativas"
+          icon={Swords}
+          value={totalLines}
+          suffix="esquadrões"
+          accent="accent"
+        />
 
-        {/* Vagas Ocupadas */}
-        <div className="rounded-xl border border-emerald-500/15 bg-[#0e131b] p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Escalação Geral
-            </p>
-            <Trophy size={15} className="text-emerald-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <p className="font-display text-4xl text-emerald-400">
-              {filledSlots}
-            </p>
-            <span className="text-xs text-subtle">/ {totalSlots} vagas</span>
-          </div>
-        </div>
+        <StatCard
+          label="Escalação Geral"
+          icon={Trophy}
+          value={filledSlots}
+          suffix={`/ ${totalSlots} vagas`}
+          accent="emerald"
+        />
 
-        {/* Vagas em Aberto */}
-        <div className="rounded-xl border border-amber-500/15 bg-[#0e131b] p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Lines C/ Vagas
-            </p>
-            <Clock size={15} className="text-amber-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <p className="font-display text-4xl text-amber-400">
-              {linesWithVacancies}
-            </p>
-            <span className="text-xs text-subtle">precisam de jogador</span>
-          </div>
-        </div>
+        <StatCard
+          label="Lines C/ Vagas"
+          icon={Clock}
+          value={linesWithVacancies}
+          suffix="precisam de jogador"
+          accent="amber"
+        />
 
-        {/* Guild Capacity */}
-        <div className="rounded-xl border border-accent/15 bg-[#0e131b] p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-xs uppercase tracking-widest text-subtle">
-              Membros Totais
-            </p>
-            <Users size={15} className="text-accent" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <p className="font-display text-4xl text-accent">{members.length}</p>
-            <span className="text-xs text-subtle">no roster</span>
-          </div>
-        </div>
+        <StatCard
+          label="Membros Totais"
+          icon={Users}
+          value={members.length}
+          suffix="no roster"
+          accent="accent"
+        />
       </div>
 
       {/* ── Barra de Busca e Ações (tipo Membros) ── */}
@@ -211,13 +185,14 @@ export function LinesView({
             className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle"
           />
           <input
-            className="w-full rounded-xl border border-white/10 bg-[#121821] py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none"
+            className="surface-inset w-full py-2 pl-9 pr-3 text-sm text-foreground placeholder:text-subtle focus:outline-none"
             placeholder="Buscar por nome da line, tag ou jogador..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
           {search && (
             <button
+              aria-label="Limpar busca"
               onClick={() => setSearch("")}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle hover:text-foreground"
             >
@@ -233,7 +208,7 @@ export function LinesView({
                 playClickSound();
                 onPasteLine();
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-[#121821] hover:bg-accent/15 px-3.5 py-2 text-xs font-semibold text-accent transition-all shadow-sm hover:border-accent/50 cursor-pointer"
+              className="surface-btn inline-flex min-h-11 items-center gap-1.5 rounded-xl border-accent/30 px-3.5 py-2 text-xs font-semibold text-accent hover:border-accent/50 cursor-pointer lg:min-h-0"
             >
               <ClipboardPaste size={14} />
               <span className="hidden sm:inline">Colar Ficha</span>
@@ -245,7 +220,7 @@ export function LinesView({
               playClickSound();
               onAddLine();
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-foreground px-3.5 py-2 text-xs font-semibold transition-all shadow-[0_0_15px_rgba(0,180,255,0.25)] cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-accent hover:bg-accent-hover text-accent-foreground px-3.5 py-2 text-xs font-semibold transition-all shadow-[0_0_15px_rgba(0,180,255,0.25)] cursor-pointer lg:min-h-0"
           >
             <Plus size={14} />
             <span className="hidden sm:inline">Nova Line</span>
@@ -257,7 +232,7 @@ export function LinesView({
       {/* ── Lines List ── */}
       <div className="space-y-6">
         {filteredLines.length === 0 ? (
-          <div className="rounded-2xl border border-white/8 bg-[#0e131b] py-16 text-center">
+          <div className="surface-card py-16 text-center">
             <Swords size={36} className="mx-auto mb-3 text-subtle/40" />
             <p className="text-silver font-semibold mb-1">
               {search ? "Nenhuma line encontrada para essa busca" : "Nenhuma line cadastrada"}
@@ -272,7 +247,7 @@ export function LinesView({
                     playClickSound();
                     onPasteLine();
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-[#121821] hover:bg-accent/15 px-3.5 py-2 text-xs font-semibold text-accent transition-all cursor-pointer"
+                  className="surface-btn inline-flex items-center gap-1.5 rounded-xl border-accent/30 px-3.5 py-2 text-xs font-semibold text-accent cursor-pointer"
                 >
                   <ClipboardPaste size={14} />
                   Colar Ficha de Line
@@ -302,10 +277,10 @@ export function LinesView({
             return (
               <div
                 key={line.id}
-                className="overflow-hidden rounded-2xl border border-white/8 bg-[#0e131b] shadow-xl"
+                className="surface-card overflow-hidden"
               >
                 {/* Line Header */}
-                <div className="border-b border-white/6 bg-[#121821] px-5 py-4">
+                <div className="border-b border-white/6 bg-card-2 px-5 py-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-3">
                       <span className="rounded-md border border-accent/30 bg-accent/10 px-2.5 py-1 text-xs font-bold tracking-widest text-accent uppercase">
@@ -395,7 +370,7 @@ export function LinesView({
                         return (
                           <div
                             key={slot.slotNumber}
-                            className="group relative flex flex-col justify-between rounded-xl border border-white/10 bg-[#121821] p-3.5 transition-all hover:border-accent/40 hover:bg-[#151d28]"
+                            className="group relative flex flex-col justify-between surface-card surface-card-hover p-3.5 hover:border-accent/40"
                           >
                             <div>
                               {/* Slot Role Tag */}
@@ -560,6 +535,9 @@ export function AssignSlotModal({
   onClose,
   onAssign,
 }: AssignSlotModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, {
+    label: `Escalar para ${slot.funcaoLabel}`,
+  });
   const [tab, setTab] = useState<"membros" | "candidatos" | "manual">("membros");
   const [search, setSearch] = useState("");
   const [manualNick, setManualNick] = useState("");
@@ -654,6 +632,7 @@ export function AssignSlotModal({
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -664,7 +643,7 @@ export function AssignSlotModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -683,6 +662,7 @@ export function AssignSlotModal({
             </p>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle hover:text-foreground"
           >
@@ -691,7 +671,7 @@ export function AssignSlotModal({
         </div>
 
         {/* Source Tabs */}
-        <div className="mb-4 flex rounded-xl border border-white/8 bg-[#121821] p-1">
+        <div className="surface-inset mb-4 flex p-1">
           <button
             onClick={() => setTab("membros")}
             className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition-all ${
@@ -733,7 +713,7 @@ export function AssignSlotModal({
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle"
               />
               <input
-                className="w-full rounded-lg border border-white/10 bg-[#121821] py-2 pl-9 pr-3 text-xs text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none"
+                className="surface-inset w-full py-2 pl-9 pr-3 text-xs text-foreground placeholder:text-subtle focus:outline-none"
                 placeholder="Buscar membro por nick, nome ou ID..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -752,7 +732,7 @@ export function AssignSlotModal({
                     <button
                       key={m.id}
                       onClick={() => handleSelectMember(m)}
-                      className="group flex w-full items-center justify-between rounded-xl border border-white/6 bg-[#121821] p-3 text-left transition-all hover:border-accent/30 hover:bg-accent/5"
+                      className="group flex w-full items-center justify-between surface-card surface-card-hover p-3 text-left hover:border-accent/30"
                     >
                       <div className="flex items-center gap-3">
                         <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 font-display text-accent">
@@ -789,7 +769,7 @@ export function AssignSlotModal({
                 className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle"
               />
               <input
-                className="w-full rounded-lg border border-white/10 bg-[#121821] py-2 pl-9 pr-3 text-xs text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none"
+                className="surface-inset w-full py-2 pl-9 pr-3 text-xs text-foreground placeholder:text-subtle focus:outline-none"
                 placeholder="Buscar candidato aprovado..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -806,7 +786,7 @@ export function AssignSlotModal({
                   <button
                     key={c.id}
                     onClick={() => handleSelectCandidate(c)}
-                    className="group flex w-full items-center justify-between rounded-xl border border-white/6 bg-[#121821] p-3 text-left transition-all hover:border-emerald-500/30 hover:bg-emerald-500/5"
+                    className="group flex w-full items-center justify-between surface-card surface-card-hover p-3 text-left hover:border-emerald-500/30"
                   >
                     <div className="flex items-center gap-3">
                       <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-emerald-500/20 bg-emerald-500/10 font-display text-emerald-400">
@@ -873,7 +853,7 @@ export function AssignSlotModal({
                 </button>
               </div>
               <input
-                className="w-full rounded-lg border border-white/10 bg-[#121821] px-3 py-2 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none"
+                className="surface-inset w-full px-3 py-2 text-sm text-foreground placeholder:text-subtle focus:outline-none"
                 placeholder="Ex: LATAM 友 RECRUTA"
                 value={manualNick}
                 onChange={(e) => setManualNick(e.target.value)}
@@ -902,7 +882,7 @@ export function AssignSlotModal({
                 </button>
               </div>
               <input
-                className="w-full rounded-lg border border-white/10 bg-[#121821] px-3 py-2 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none"
+                className="surface-inset w-full px-3 py-2 text-sm text-foreground placeholder:text-subtle focus:outline-none"
                 placeholder="Ex: 123456789"
                 value={manualId}
                 onChange={(e) => setManualId(maskPlayerId(e.target.value))}
@@ -935,7 +915,9 @@ export function AssignSlotModal({
 // ─── Parser de Ficha de Line ─────────────────────────────────────────────────
 
 export function parseLineFicha(raw: string) {
-  const clean = raw.replace(/[*_#~]/g, "");
+  const clean = raw
+    .replace(/[*~#`]/g, "")
+    .replace(/(^|\s)_+([^_]+)_+([\s:]|$)/g, "$1$2$3");
   const lines = clean.split("\n").map((l) => l.trim()).filter(Boolean);
 
   let nome = "";
@@ -1032,6 +1014,9 @@ export function AddLineModal({
   onClose,
   onSave,
 }: AddLineModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, {
+    label: initialLine ? "Editar Line" : "Nova Line Competitiva",
+  });
   const [form, setForm] = useState<Omit<GuildLine, "id" | "slots">>({
     nome: initialLine?.nome ?? "",
     tag: initialLine?.tag ?? "",
@@ -1116,11 +1101,12 @@ export function AddLineModal({
   }
 
   const fieldClass =
-    "w-full rounded-xl border border-white/10 bg-[#121821] px-3 py-2.5 text-sm text-silver placeholder:text-subtle focus:border-accent/50 focus:outline-none transition-colors hover:border-white/20";
+    "surface-inset w-full px-3 py-2.5 text-sm text-silver placeholder:text-subtle focus:outline-none hover:border-white/20";
   const labelClass = "text-xs text-subtle font-medium";
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1131,7 +1117,7 @@ export function AddLineModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -1146,6 +1132,7 @@ export function AddLineModal({
             </h3>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle hover:text-foreground cursor-pointer"
           >
@@ -1308,6 +1295,7 @@ interface PasteLineModalProps {
 }
 
 export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: "Colar Line" });
   const [pastedText, setPastedText] = useState("");
   const parsed = pastedText.trim() ? parseLineFicha(pastedText) : null;
 
@@ -1355,6 +1343,7 @@ export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -1365,7 +1354,7 @@ export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg rounded-2xl border border-white/10 bg-[#0e131b] p-6 shadow-2xl"
+        className="panel-raised relative z-10 w-full max-w-lg p-6"
         initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -1384,6 +1373,7 @@ export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
             </p>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1.5 text-subtle hover:text-foreground cursor-pointer"
           >
@@ -1396,7 +1386,7 @@ export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
             <button
               type="button"
               onClick={handlePasteFromClipboard}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-[#121821] hover:bg-accent/15 px-3 py-1.5 text-xs font-semibold text-accent transition-all cursor-pointer"
+              className="surface-btn inline-flex items-center gap-1.5 rounded-xl border-accent/30 px-3 py-1.5 text-xs font-semibold text-accent cursor-pointer"
             >
               <ClipboardPaste size={14} />
               Colar da Área de Transferência
@@ -1405,7 +1395,7 @@ export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
 
           <div className="relative">
             <textarea
-              className="w-full rounded-xl border border-white/10 bg-[#121821] p-3 text-sm text-foreground placeholder:text-subtle focus:border-accent/50 focus:outline-none resize-none font-mono text-xs"
+              className="surface-inset w-full p-3 text-sm text-foreground placeholder:text-subtle focus:outline-none resize-none font-mono text-xs"
               rows={7}
               placeholder={`Cole aqui a escalação da line...\n\nExemplo:\nLine 1 — LATAM Elite\nTAG: LTM\nHorário: 20h às 22h30\nCapitão: LATAM・CORINGA\n1 - LATAM・CORINGA (ID: 18274619)\n2 - LATAM・SHADOW\n3 - LATAM・VAPOR\n4 - LATAM・SNIPER`}
               value={pastedText}
@@ -1447,7 +1437,7 @@ export function PasteLineModal({ onClose, onAdd }: PasteLineModalProps) {
                       .map((s) => (
                         <span
                           key={s.slotNumber}
-                          className="rounded-md border border-white/10 bg-[#121821] px-2 py-0.5 text-[11px] text-silver"
+                          className="surface-inset rounded-md px-2 py-0.5 text-[11px] text-silver"
                         >
                           #{s.slotNumber} {s.jogadorNick}
                           {s.jogadorIdConta ? ` (${s.jogadorIdConta})` : ""}

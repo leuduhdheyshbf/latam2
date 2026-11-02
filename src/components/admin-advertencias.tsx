@@ -26,6 +26,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatCard } from "@/components/ui/stat-card";
 import {
   type GuildWarning,
   type GuildMember,
@@ -36,6 +37,7 @@ import {
 } from "@/lib/guild";
 import { ConfirmDeleteModal } from "@/components/confirm-delete-modal";
 import { playApproveSound, playClickSound, playDenySound } from "@/lib/sound";
+import { useModalA11y } from "@/lib/use-modal-a11y";
 
 export function formatWhatsAppWarning(
   w: GuildWarning,
@@ -198,74 +200,39 @@ export function AdvertenciasView({
   return (
     <div className="space-y-6">
       {/* ── Header & Counters ── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {/* Ativas */}
-        <div className="rounded-xl border border-white/5 bg-surface/50 p-3.5 backdrop-blur-sm sm:p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase tracking-wider text-subtle font-medium">
-              Ativas
-            </span>
-            <span className="flex size-6 items-center justify-center rounded-md bg-amber-500/10 text-amber-400">
-              <AlertTriangle size={13} />
-            </span>
-          </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-silver">
-            {ativas.length}
-          </p>
-          <span className="text-[11px] text-subtle">Advertências em vigor</span>
-        </div>
-
-        {/* Membros em Risco (2/3) */}
-        <div className="rounded-xl border border-white/5 bg-surface/50 p-3.5 backdrop-blur-sm sm:p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase tracking-wider text-subtle font-medium">
-              Em Risco (2/3)
-            </span>
-            <span className="flex size-6 items-center justify-center rounded-md bg-orange-500/10 text-orange-400">
-              <ShieldAlert size={13} />
-            </span>
-          </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-orange-400">
-            {criticos.length}
-          </p>
-          <span className="text-[11px] text-subtle">A 1 falta do desligamento</span>
-        </div>
-
-        {/* Limite Excedido (>= 3/3) */}
-        <div className="rounded-xl border border-white/5 bg-surface/50 p-3.5 backdrop-blur-sm sm:p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase tracking-wider text-subtle font-medium">
-              Kick Sugerido (3/3)
-            </span>
-            <span className="flex size-6 items-center justify-center rounded-md bg-red-500/10 text-red-400 animate-pulse">
-              <UserX size={13} />
-            </span>
-          </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-red-400">
-            {estourados.length}
-          </p>
-          <span className="text-[11px] text-subtle">Limite de infrações estourado</span>
-        </div>
-
-        {/* Revogadas */}
-        <div className="rounded-xl border border-white/5 bg-surface/50 p-3.5 backdrop-blur-sm sm:p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs uppercase tracking-wider text-subtle font-medium">
-              Revogadas
-            </span>
-            <span className="flex size-6 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-400">
-              <ShieldCheck size={13} />
-            </span>
-          </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-emerald-400">
-            {revogadas.length}
-          </p>
-          <span className="text-[11px] text-subtle">Advertências perdoadas</span>
-        </div>
+      <div className="depth-scene grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label="Ativas"
+          icon={AlertTriangle}
+          value={ativas.length}
+          accent="amber"
+          hint="Advertências em vigor"
+        />
+        <StatCard
+          label="Em Risco (2/3)"
+          icon={ShieldAlert}
+          value={criticos.length}
+          accent="orange"
+          hint="A 1 falta do desligamento"
+        />
+        <StatCard
+          label="Kick Sugerido (3/3)"
+          icon={UserX}
+          value={estourados.length}
+          accent="rose"
+          hint="Limite de infrações estourado"
+        />
+        <StatCard
+          label="Revogadas"
+          icon={ShieldCheck}
+          value={revogadas.length}
+          accent="emerald"
+          hint="Advertências perdoadas"
+        />
       </div>
 
       {/* ── Toolbar: Busca, Filtros e Botão Adicionar ── */}
-      <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#0e131b]/90 p-4 shadow-xl backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
+      <div className="surface-card flex flex-col gap-3 p-4 backdrop-blur-md sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
           {/* Search */}
           <div className="relative flex-1">
@@ -275,10 +242,11 @@ export function AdvertenciasView({
               placeholder="Buscar por Nick, ID, motivo ou aplicador..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 bg-black/40 border-white/10 text-sm focus:border-accent text-silver"
+              className="surface-inset pl-9 text-sm text-silver"
             />
             {search && (
               <button
+                aria-label="Limpar busca"
                 onClick={() => setSearch("")}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-subtle hover:text-foreground"
               >
@@ -303,9 +271,9 @@ export function AdvertenciasView({
                   playClickSound();
                   setFilter(f.id);
                 }}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+                className={`min-h-11 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-all lg:min-h-0 ${
                   filter === f.id
-                    ? "bg-accent/20 text-accent border border-accent/40 shadow-sm"
+                    ? "tab-3d-active border border-accent/40 text-accent"
                     : "text-subtle hover:text-foreground hover:bg-white/5"
                 }`}
               >
@@ -330,7 +298,7 @@ export function AdvertenciasView({
 
       {/* ── Lista de Advertências ── */}
       {filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 bg-black/20 py-16 text-center">
+        <div className="surface-card flex flex-col items-center justify-center border-dashed py-16 text-center">
           <div className="flex size-14 items-center justify-center rounded-2xl bg-white/5 text-subtle mb-3">
             <ShieldCheck size={28} className="text-emerald-400/80" />
           </div>
@@ -358,7 +326,7 @@ export function AdvertenciasView({
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95 }}
-                className={`relative flex flex-col justify-between overflow-hidden rounded-2xl border bg-[#0e131b]/95 p-5 shadow-xl transition-all duration-200 ${
+                className={`surface-card relative flex flex-col justify-between overflow-hidden p-5 transition-all duration-200 ${
                   w.status === "revogada"
                     ? "border-white/5 opacity-70 hover:opacity-100"
                     : isExceeded
@@ -396,7 +364,7 @@ export function AdvertenciasView({
                         )}
                       </div>
                       <span className="text-[11px] text-subtle mt-0.5">
-                        {w.data} • Por: <strong className="text-zinc-300">{w.aplicadaPor}</strong>
+                        {w.data} • Por: <strong className="text-silver">{w.aplicadaPor}</strong>
                       </span>
                     </div>
 
@@ -405,7 +373,7 @@ export function AdvertenciasView({
                       <span
                         className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
                           w.status === "revogada"
-                            ? "border-zinc-700 bg-zinc-800 text-zinc-400"
+                            ? "border-white/10 bg-card-2 text-subtle"
                             : cfg.badgeClass
                         }`}
                       >
@@ -420,8 +388,8 @@ export function AdvertenciasView({
                   </div>
 
                   {/* Motivo & Descrição */}
-                  <div className="mt-3.5 rounded-xl border border-white/5 bg-black/35 p-3.5">
-                    <p className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                  <div className="surface-inset mt-3.5 p-3.5">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-silver">
                       <AlertTriangle size={13} className="text-amber-400 shrink-0" />
                       {w.motivo}
                     </p>
@@ -572,6 +540,18 @@ export function AddWarningModal({
 
   const selectedMember = members.find((m) => m.nick === selectedNick);
 
+  // Esc fecha primeiro a lista de membros aberta; só depois o modal.
+  const modalRef = useModalA11y<HTMLDivElement>(
+    () => {
+      if (openMemberDropdown) {
+        setOpenMemberDropdown(false);
+        return;
+      }
+      onClose();
+    },
+    { label: "Aplicar Advertência" },
+  );
+
   function handleMemberSelect(nick: string) {
     setSelectedNick(nick);
     const m = members.find((x) => x.nick === nick);
@@ -631,6 +611,7 @@ export function AddWarningModal({
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -641,7 +622,7 @@ export function AddWarningModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-red-500/30 bg-[#0e131b] p-6 shadow-2xl shadow-red-950/40"
+        className="panel-raised relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto border-red-500/30 p-6"
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -657,6 +638,7 @@ export function AddWarningModal({
             </h2>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1 text-subtle hover:bg-white/5 hover:text-foreground cursor-pointer transition-colors"
           >
@@ -668,7 +650,7 @@ export function AddWarningModal({
           {/* Seleção do Jogador */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-zinc-300">
+              <label className="text-xs font-semibold text-silver">
                 Jogador Advertido *
               </label>
               {members.length > 0 && (
@@ -687,7 +669,7 @@ export function AddWarningModal({
                 <button
                   type="button"
                   onClick={() => setOpenMemberDropdown(!openMemberDropdown)}
-                  className="w-full flex items-center justify-between rounded-xl border border-white/10 bg-[#121821] px-3.5 py-2.5 text-sm text-silver hover:border-white/20 hover:text-white transition-all cursor-pointer focus:border-red-500/60 focus:outline-none"
+                  className="surface-inset flex w-full cursor-pointer items-center justify-between px-3.5 py-2.5 text-sm text-silver hover:border-white/20 hover:text-white focus:outline-none"
                 >
                   <div className="flex items-center gap-2 truncate">
                     <Users size={15} className="text-red-400 shrink-0" />
@@ -710,7 +692,7 @@ export function AddWarningModal({
                       className="fixed inset-0 z-20"
                       onClick={() => setOpenMemberDropdown(false)}
                     />
-                    <div className="absolute top-full left-0 right-0 mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-white/10 bg-[#121821] shadow-2xl z-30 p-1 divide-y divide-white/5">
+                    <div className="absolute top-full left-0 right-0 z-30 mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-white/10 bg-card-2 p-1 shadow-2xl divide-y divide-white/5">
                       {members.map((m) => {
                         const isSelected = m.nick === selectedNick;
                         return (
@@ -724,7 +706,7 @@ export function AddWarningModal({
                             className={`w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between transition-colors cursor-pointer ${
                               isSelected
                                 ? "bg-red-500/20 text-white font-semibold"
-                                : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                                : "text-silver hover:bg-white/5 hover:text-white"
                             }`}
                           >
                             <div className="truncate">
@@ -734,7 +716,7 @@ export function AddWarningModal({
                                   ({m.nome})
                                 </span>
                               )}
-                              <span className="text-[11px] text-zinc-400 ml-2">
+                              <span className="ml-2 text-[11px] text-subtle">
                                 [{m.cargo}]
                               </span>
                             </div>
@@ -753,7 +735,7 @@ export function AddWarningModal({
                 placeholder="Ex: LATAM・CORINGA"
                 value={customNick}
                 onChange={(e) => setCustomNick(e.target.value)}
-                className="bg-[#121821] border-white/10 text-silver focus:border-red-500/60 rounded-xl"
+                className="surface-inset text-silver"
                 required
               />
             )}
@@ -761,20 +743,20 @@ export function AddWarningModal({
 
           {/* ID da Conta */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+            <label className="mb-1.5 block text-xs font-semibold text-silver">
               ID da Conta (Opcional)
             </label>
             <Input
               placeholder="Ex: 123456789"
               value={idConta}
               onChange={(e) => setIdConta(e.target.value)}
-              className="bg-[#121821] border-white/10 text-silver focus:border-red-500/60 font-mono rounded-xl"
+              className="surface-inset font-mono text-silver"
             />
           </div>
 
           {/* Grau da Advertência */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+            <label className="mb-1.5 block text-xs font-semibold text-silver">
               Grau da Advertência *
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -801,7 +783,7 @@ export function AddWarningModal({
                           : g.id === "media"
                           ? "border-orange-500 bg-orange-500/20 text-orange-300 shadow-[0_0_15px_rgba(249,115,22,0.25)] ring-1 ring-orange-500/50"
                           : "border-amber-500 bg-amber-500/20 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.25)] ring-1 ring-amber-500/50"
-                        : "border-white/10 bg-[#121821] text-zinc-400 hover:border-white/20 hover:bg-[#161f2c] hover:text-white"
+                        : "surface-inset text-subtle hover:border-white/20 hover:text-white"
                     }`}
                   >
                     <span className="text-xs font-bold">{g.label}</span>
@@ -814,7 +796,7 @@ export function AddWarningModal({
 
           {/* Motivo da Infração */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-2">
+            <label className="mb-2 block text-xs font-semibold text-silver">
               Motivo da Infração *
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -837,14 +819,14 @@ export function AddWarningModal({
                     className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                       isSelected
                         ? "border-red-500/70 bg-red-500/15 text-white ring-1 ring-red-500/40 shadow-[0_0_15px_rgba(239,68,68,0.2)]"
-                        : "border-white/10 bg-[#121821] text-zinc-300 hover:border-white/20 hover:bg-[#161f2c] hover:text-white"
+                        : "surface-inset text-silver hover:border-white/20 hover:text-white"
                     }`}
                   >
                     <div
                       className={`size-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
                         isSelected
                           ? "bg-red-500/30 text-red-300"
-                          : "bg-white/5 text-zinc-400"
+                          : "bg-white/5 text-subtle"
                       }`}
                     >
                       <IconComponent size={14} />
@@ -858,7 +840,7 @@ export function AddWarningModal({
                           <Check size={12} className="text-red-400 shrink-0" />
                         )}
                       </div>
-                      <p className="text-[10px] text-zinc-400 line-clamp-1 mt-0.5 leading-tight">
+                      <p className="mt-0.5 text-[10px] text-subtle line-clamp-1 leading-tight">
                         {info.desc}
                       </p>
                     </div>
@@ -872,7 +854,7 @@ export function AddWarningModal({
                 placeholder="Descreva o motivo de forma resumida..."
                 value={motivoCustom}
                 onChange={(e) => setMotivoCustom(e.target.value)}
-                className="bg-[#121821] border-white/10 text-silver focus:border-red-500/60 rounded-xl mt-2.5"
+                className="surface-inset mt-2.5 text-silver"
                 required
               />
             )}
@@ -880,7 +862,7 @@ export function AddWarningModal({
 
           {/* Descrição / Detalhes */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+            <label className="mb-1.5 block text-xs font-semibold text-silver">
               Observações / Detalhes do Ocorrido
             </label>
             <textarea
@@ -888,20 +870,20 @@ export function AddWarningModal({
               placeholder="Ex: Faltou no treino das 21h sem avisar os companheiros de line..."
               value={descricao}
               onChange={(e) => setDescricao(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#121821] p-3 text-xs text-silver placeholder:text-subtle/50 focus:border-red-500/60 focus:outline-none transition-colors"
+              className="surface-inset w-full resize-none p-3 text-xs text-silver placeholder:text-subtle/50 focus:outline-none transition-colors"
             />
           </div>
 
           {/* Aplicado Por */}
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+            <label className="mb-1.5 block text-xs font-semibold text-silver">
               Aplicado Por (Assinatura Staff)
             </label>
             <Input
               placeholder="Ex: Capitão Line 1 ou Liderança LATAM"
               value={aplicadaPor}
               onChange={(e) => setAplicadaPor(e.target.value)}
-              className="bg-[#121821] border-white/10 text-silver focus:border-red-500/60 rounded-xl"
+              className="surface-inset text-silver"
             />
           </div>
 
@@ -911,7 +893,7 @@ export function AddWarningModal({
               type="button"
               variant="ghost"
               onClick={onClose}
-              className="rounded-xl border border-white/10 bg-[#121821] text-subtle hover:text-white hover:bg-white/5 cursor-pointer px-4"
+              className="surface-btn cursor-pointer rounded-xl px-4 text-subtle hover:bg-white/5 hover:text-white"
             >
               Cancelar
             </Button>
@@ -941,6 +923,7 @@ export function RevokeWarningModal({
   onClose,
   onConfirm,
 }: RevokeWarningModalProps) {
+  const modalRef = useModalA11y<HTMLDivElement>(onClose, { label: "Perdoar Advertência" });
   const [justificativa, setJustificativa] = useState("");
 
   function handleSubmit(e: React.FormEvent) {
@@ -951,6 +934,7 @@ export function RevokeWarningModal({
 
   return (
     <motion.div
+      ref={modalRef}
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -961,7 +945,7 @@ export function RevokeWarningModal({
         onClick={onClose}
       />
       <motion.div
-        className="relative z-10 w-full max-w-md rounded-2xl border border-emerald-500/30 bg-[#0e131b] p-6 shadow-2xl shadow-emerald-950/30"
+        className="panel-raised relative z-10 w-full max-w-md border-emerald-500/30 p-6"
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -977,6 +961,7 @@ export function RevokeWarningModal({
             </h2>
           </div>
           <button
+            aria-label="Fechar"
             onClick={onClose}
             className="rounded-lg p-1 text-subtle hover:bg-white/5 hover:text-foreground cursor-pointer transition-colors"
           >
@@ -992,7 +977,7 @@ export function RevokeWarningModal({
           </p>
 
           <div>
-            <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+            <label className="mb-1.5 block text-xs font-semibold text-silver">
               Justificativa da Revogação
             </label>
             <textarea
@@ -1000,7 +985,7 @@ export function RevokeWarningModal({
               placeholder="Ex: Justificou motivo de força maior com atestado / cumpriu a meta compensatória..."
               value={justificativa}
               onChange={(e) => setJustificativa(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-[#121821] p-3 text-xs text-silver placeholder:text-subtle/50 focus:border-emerald-500/60 focus:outline-none transition-colors"
+              className="surface-inset w-full resize-none p-3 text-xs text-silver placeholder:text-subtle/50 focus:outline-none transition-colors"
             />
           </div>
 
@@ -1009,7 +994,7 @@ export function RevokeWarningModal({
               type="button"
               variant="ghost"
               onClick={onClose}
-              className="rounded-xl border border-white/10 bg-[#121821] text-subtle hover:text-white hover:bg-white/5 cursor-pointer px-4"
+              className="surface-btn cursor-pointer rounded-xl px-4 text-subtle hover:bg-white/5 hover:text-white"
             >
               Cancelar
             </Button>
