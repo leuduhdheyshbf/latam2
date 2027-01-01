@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { insertCandidateSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import { publicSubmitCandidate } from "@/lib/public/api";
+import { isSupabaseConfigured } from "@/lib/supabase";
 
 export const GUILD_NAME = "LATAM";
 export const GUILD_MARK = "友";
@@ -278,10 +279,10 @@ export async function submitRecruitment(values: RecruitmentValues): Promise<void
     website: "",
   };
 
-  // 1. Envia para o Supabase
+  // 1. Envia para o Supabase **pelo servidor** (service_role, ignora RLS)
   if (isSupabaseConfigured) {
     try {
-      await insertCandidateSupabase(values);
+      await publicSubmitCandidate({ data: values });
     } catch (err) {
       console.error("[Recruitment] Falha ao enviar para Supabase:", err);
       throw new Error(err instanceof Error ? err.message : "Erro ao salvar no banco de dados.");

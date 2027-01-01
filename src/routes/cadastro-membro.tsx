@@ -39,10 +39,12 @@ import {
   type GuildMember,
 } from "@/lib/guild";
 import {
-  fetchLinesSupabase,
   isSupabaseConfigured,
-  upsertMemberSupabase,
 } from "@/lib/supabase";
+import {
+  publicListLines,
+  publicUpsertMember,
+} from "@/lib/public/api";
 import {
   playApproveSound,
   playClickSound,
@@ -128,7 +130,7 @@ function CadastroMembroPage() {
     if (local.length > 0) setLines(local);
 
     if (isSupabaseConfigured) {
-      fetchLinesSupabase()
+      publicListLines()
         .then((data) => {
           if (isMounted && data && data.length > 0) {
             setLines(data);
@@ -249,9 +251,9 @@ function CadastroMembroPage() {
         nota: nota.trim() || undefined,
       };
 
-      // 1. Salvar no Supabase
+      // 1. Salvar no Supabase **pelo servidor** (service_role, ignora RLS)
       if (isSupabaseConfigured) {
-        await upsertMemberSupabase(member);
+        await publicUpsertMember({ data: member });
       }
 
       // 2. Salvar no cache local para sincronização imediata
