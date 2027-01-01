@@ -150,6 +150,12 @@ export default defineConfig(({ command, isPreview }) => ({
     host: "0.0.0.0",
     port: 8080,
     strictPort: true,
+    // Vite rejeita qualquer Host que não seja loopback por padrão (proteção
+    // contra DNS rebinding) — e o preview do sandbox chega em hosts proxied
+    // (`<porta>-<sandbox>.e2b.app`) e `*.grok-sandbox.com`. Sem isso o preview
+    // leva 403 antes de o app carregar. Padrão do Vite: pattern com ponto
+    // inicial aceita qualquer subdomínio.
+    allowedHosts: [".e2b.app", ".grok-sandbox.com"],
   },
   preview: {
     host: "127.0.0.1",

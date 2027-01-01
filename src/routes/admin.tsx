@@ -35,7 +35,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,24 +59,36 @@ import {
   playSuccessSound,
   toggleSound,
 } from "@/lib/sound";
+// Todas as operações do painel saem do navegador e vão para o servidor
+// (`@/lib/admin/api`): a sessão é validada server-side antes de tocar no
+// Supabase, e o navegador não carrega mais código de administração nem depende
+// de uma chave pública. Os nomes abaixo mantêm os antigos para o corpo do
+// componente, mas a implementação é um `createServerFn`.
 import {
-  deleteCandidateSupabase,
-  fetchCandidatesSupabase,
-  getSupabase,
-  insertCandidateSupabase,
-  isSupabaseConfigured,
-  updateCandidateSupabase,
-  fetchMembersSupabase,
-  upsertMemberSupabase,
-  deleteMemberSupabase,
-  fetchLinesSupabase,
-  upsertLineSupabase,
-  deleteLineSupabase,
-  fetchWarningsSupabase,
-  upsertWarningSupabase,
-  deleteWarningSupabase,
-} from "@/lib/supabase";
+  adminDeleteCandidate as deleteCandidateSupabase,
+  adminDeleteLine as deleteLineSupabase,
+  adminDeleteMember as deleteMemberSupabase,
+  adminDeleteWarning as deleteWarningSupabase,
+  adminInsertCandidate as insertCandidateSupabase,
+  adminListCandidates as fetchCandidatesSupabase,
+  adminListLines as fetchLinesSupabase,
+  adminListMembers as fetchMembersSupabase,
+  adminListWarnings as fetchWarningsSupabase,
+  adminUpsertLine as upsertLineSupabase,
+  adminUpsertMember as upsertMemberSupabase,
+  adminUpsertWarning as upsertWarningSupabase,
+  adminUpdateCandidate as updateCandidateSupabase,
+} from "@/lib/admin/api";
+import {
+  adminLogin,
+  adminLogout,
+  adminRotateKey,
+  adminSession,
+  adminSupabaseStatus,
+} from "@/lib/admin/api";
+import { needsBearerToken, setAdminToken } from "@/lib/admin/session-token";
 import { MembrosView, MemberModal, PasteMemberModal, LinkMemberModal } from "@/components/admin-members";
+import { RotateKeyModal } from "@/components/admin-rotate-key-modal";
 import { LinesView, AddLineModal, PasteLineModal } from "@/components/admin-lines";
 import {
   AdvertenciasView,
@@ -117,21 +129,14 @@ type ActiveSection = "candidaturas" | "lines" | "membros" | "advertencias";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const VALID_KEYS = [
-  "DMgKVB@FkbL#!fJ",
-  "LATAM#Elite2026!Staff",
-  "latam2026",
-  "souza2026",
-  "adminlatam",
-  "souza",
-  "admin",
-];
+// A senha do painel NUNCA fica no cliente: o servidor compara e assina a
+// sessão (cookie HttpOnly + bearer para o preview em iframe). O bloqueio de
+// tentativas também é server-side — os valores chegam na resposta do login.
 const STORAGE_KEY = "latam-admin-candidates";
-const AUTH_KEY = "latam-admin-auth";
-const AUTH_EXP_KEY = "latam-admin-auth-exp";
-const SESSION_TTL = 2 * 60 * 60 * 1000; // 2 horas
-const MAX_ATTEMPTS = 5;
-const LOCKOUT_SECONDS = 60;
+/** Intervalo do polling de atualização (o Realtime do navegador saiu: a RLS
+ *  não deixa o anon ler as tabelas do painel, então a sincronização é via
+ *  servidor, polling simples). */
+const CLOUD_POLL_MS = 20_000;
 
 // Migração única das advertências que existiam só no navegador (antes da
 // tabela do Supabase) para a nuvem. O flag evita que elas "voltem" a cada load.
@@ -151,21 +156,6 @@ function mergeLegacyWarnings(cloud: GuildWarning[]): GuildWarning[] {
   if (stillMissing.size === 0) return cloud;
   const rescued = loadWarnings().filter((w) => stillMissing.has(w.id));
   return rescued.length > 0 ? [...rescued, ...cloud] : cloud;
-}
-
-function isSessionValid(): boolean {
-  try {
-    const isAuthed = sessionStorage.getItem(AUTH_KEY) === "true";
-    const exp = Number(sessionStorage.getItem(AUTH_EXP_KEY) || 0);
-    if (isAuthed && exp && Date.now() < exp) {
-      return true;
-    }
-    sessionStorage.removeItem(AUTH_KEY);
-    sessionStorage.removeItem(AUTH_EXP_KEY);
-    return false;
-  } catch {
-    return false;
-  }
 }
 
 const DEMO: StoredCandidate[] = [];
@@ -1033,6 +1023,7 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
   const [locked, setLocked] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [shaking, setShaking] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Cyber grid background
@@ -1044,9 +1035,9 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
     backgroundSize: "48px 48px",
   };
 
-  function startLockout() {
+  function startLockout(seconds: number) {
     setLocked(true);
-    setCountdown(LOCKOUT_SECONDS);
+    setCountdown(seconds);
     timerRef.current = setInterval(() => {
       setCountdown((c) => {
         if (c <= 1) {
@@ -1062,34 +1053,41 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
   useEffect(() => () => { if (timerRef.current) clearInterval(timerRef.current); }, []);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (locked) return;
+    if (locked || submitting) return;
 
-    if (VALID_KEYS.includes(password.trim())) {
-      playSuccessSound();
-      try {
-        sessionStorage.setItem(AUTH_KEY, "true");
-        sessionStorage.setItem(AUTH_EXP_KEY, String(Date.now() + SESSION_TTL));
-      } catch {
-        /* ignore */
-      }
-      onLogin();
-      toast.success("Acesso autorizado. Bem-vindo ao Painel.");
-    } else {
-      playDenySound();
-      const next = attempts + 1;
-      setAttempts(next);
-      setPassword("");
-      setShaking(true);
-      setTimeout(() => setShaking(false), 500);
-
-      if (next >= MAX_ATTEMPTS) {
-        startLockout();
-        toast.error("Muitas tentativas. Acesso bloqueado por 60 segundos.");
+    // A senha vai para o servidor, que compara com a chave do painel (que o
+    // cliente nunca vê) e decide se a sessão é válida.
+    setSubmitting(true);
+    try {
+      const result = await adminLogin({ data: { password } });
+      if (result.ok) {
+        playSuccessSound();
+        // Preview em iframe: cookies particionados não chegam ao servidor, então
+        // guardamos o token assinado que o servidor devolve (deploy: só o
+        // cookie HttpOnly, que o navegador guarda sozinho).
+        if (needsBearerToken()) setAdminToken(result.token);
+        setPassword("");
+        onLogin();
+        toast.success("Acesso autorizado. Bem-vindo ao Painel.");
       } else {
-        toast.error(`Senha incorreta. ${MAX_ATTEMPTS - next} tentativa(s) restante(s).`);
+        playDenySound();
+        setPassword("");
+        setShaking(true);
+        setTimeout(() => setShaking(false), 500);
+        setAttempts(Math.max(0, result.attemptsLeft));
+        if (result.locked) {
+          startLockout(result.retryAfterSeconds);
+        }
+        toast.error(result.message);
       }
+    } catch (err) {
+      console.error("[Admin] Falha no login:", err);
+      playDenySound();
+      toast.error("Não foi possível autenticar. Tente novamente.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -1195,10 +1193,10 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
             <Button
               type="submit"
               className="w-full gap-2"
-              disabled={locked || !password}
+              disabled={locked || submitting || !password}
             >
               <ShieldCheck size={15} />
-              Entrar no Painel
+              {submitting ? "Verificando…" : "Entrar no Painel"}
             </Button>
           </motion.form>
 
@@ -1215,7 +1213,13 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
 
-function Dashboard({ onLogout }: { onLogout: () => void }) {
+function Dashboard({
+  onLogout,
+  onUnauthorized,
+}: {
+  onLogout: () => void;
+  onUnauthorized: () => void;
+}) {
   const [activeSection, setActiveSection] = useState<ActiveSection>("candidaturas");
   const [candidates, setCandidates] = useState<StoredCandidate[]>(loadCandidates);
   const [members, setMembers] = useState<GuildMember[]>(() => loadMembers());
@@ -1244,196 +1248,116 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     initialData?: GuildLine | null;
   }>({ isOpen: false });
 
-  // Carregar do Supabase e assinar atualizações Realtime se configurado
+  // Conectividade Supabase **do servidor** e chave do painel.
+  const [cloudReady, setCloudReady] = useState(false);
+  const [cloudSource, setCloudSource] = useState("");
+  const [rotatedKey, setRotatedKey] = useState<string | null>(null);
+
+  // ─── Cloud (Supabase via servidor) ─────────────────────────────────────────
+  //
+  // O navegador NÃO acessa o Supabase diretamente: as políticas RLS
+  // (supabase/rls.sql) negam o anon nas tabelas do painel, e a sessão do
+  // administrador é validada server-side antes de cada operação. A sincronização
+  // entre dispositivos saiu do Realtime (que dependia de leitura pública das
+  // tabelas) e virou polling pelo servidor.
+  const mountedRef = useRef(true);
+
   useEffect(() => {
-    if (!isSupabaseConfigured) return;
-
-    let isMounted = true;
-    fetchCandidatesSupabase()
-      .then((data) => {
-        if (isMounted) {
-          setCandidates(data);
-        }
-      })
-      .catch((err) => {
-        console.warn("[Admin] Falha ao carregar do Supabase:", err);
-      });
-
-    const client = getSupabase();
-    if (!client) return;
-
-    const channel = client
-      .channel("admin-candidatos-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "candidatos" },
-        () => {
-          fetchCandidatesSupabase().then((data) => {
-            if (isMounted) {
-              setCandidates(data);
-            }
-          });
-        },
-      )
-      .subscribe();
-
+    mountedRef.current = true;
     return () => {
-      isMounted = false;
-      client.removeChannel(channel);
+      mountedRef.current = false;
     };
   }, []);
 
-  // Carregar Membros do Supabase se tabela existir
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-    let isMounted = true;
+  /** Advertências + migração única das que existiam só no navegador. */
+  const loadWarningsFromCloud = useCallback(async () => {
+    const data = await fetchWarningsSupabase();
+    if (!data) return;
 
-    fetchMembersSupabase()
-      .then((data) => {
-        if (isMounted && data) {
-          setMembers(data);
-        }
-      })
-      .catch((err) => {
-        console.warn("[Admin] Membros Supabase (usando local):", err?.message);
-      });
+    let localOnly: GuildWarning[] = [];
+    try {
+      if (localStorage.getItem(WARNINGS_MERGE_FLAG) !== "1") {
+        const cloudIds = new Set(data.map((w) => w.id));
+        localOnly = loadWarnings().filter((w) => !cloudIds.has(w.id));
+      }
+    } catch (err) {
+      console.warn("[Admin] Migração de advertências locais falhou:", err);
+    }
 
-    const client = getSupabase();
-    if (!client) return;
+    if (localOnly.length === 0) {
+      setWarnings(mergeLegacyWarnings(data));
+      return;
+    }
 
-    const channel = client
-      .channel("admin-membros-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "membros" },
-        () => {
-          fetchMembersSupabase()
-            .then((data) => {
-              if (isMounted && data) setMembers(data);
-            })
-            .catch(() => {});
-        },
-      )
-      .subscribe();
+    localOnly.forEach((w) => legacyWarningIds.add(w.id));
+    setWarnings([...localOnly, ...data]);
 
-    return () => {
-      isMounted = false;
-      client.removeChannel(channel);
-    };
-  }, []);
-
-  // Carregar Lines do Supabase se tabela existir
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-    let isMounted = true;
-
-    fetchLinesSupabase()
-      .then((data) => {
-        if (isMounted && data) {
-          setLines(data);
-        }
-      })
-      .catch((err) => {
-        console.warn("[Admin] Lines Supabase (usando local):", err?.message);
-      });
-
-    const client = getSupabase();
-    if (!client) return;
-
-    const channel = client
-      .channel("admin-lines-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "lines" },
-        () => {
-          fetchLinesSupabase()
-            .then((data) => {
-              if (isMounted && data) setLines(data);
-            })
-            .catch(() => {});
-        },
-      )
-      .subscribe();
-
-    return () => {
-      isMounted = false;
-      client.removeChannel(channel);
-    };
-  }, []);
-
-  // Carregar Advertências do Supabase se tabela existir
-  useEffect(() => {
-    if (!isSupabaseConfigured) return;
-    let isMounted = true;
-
-    fetchWarningsSupabase()
-      .then((data) => {
-        if (!isMounted || !data) return;
-
-        // Migração única: sobe pra nuvem as advertências antigas que só
-        // existiam neste navegador (localStorage), sem duplicar as que já estão lá.
-        let localOnly: GuildWarning[] = [];
+    void Promise.allSettled(localOnly.map((w) => upsertWarningSupabase({ data: w }))).then(
+      async () => {
+        // Só marca como migrado depois de confirmar que a nuvem recebeu tudo.
+        const confirm = await fetchWarningsSupabase();
+        if (!confirm) return;
+        const ids = new Set(confirm.map((w) => w.id));
+        if (!localOnly.every((w) => ids.has(w.id))) return;
         try {
-          if (localStorage.getItem(WARNINGS_MERGE_FLAG) !== "1") {
-            const cloudIds = new Set(data.map((w) => w.id));
-            localOnly = loadWarnings().filter((w) => !cloudIds.has(w.id));
-          }
+          localStorage.setItem(WARNINGS_MERGE_FLAG, "1");
         } catch (err) {
-          console.warn("[Admin] Migração de advertências locais falhou:", err);
+          console.warn("[Admin] Não deu pra salvar o flag da migração:", err);
         }
+        legacyWarningIds.clear();
+        setWarnings(confirm);
+      },
+    );
+  }, []);
 
-        if (localOnly.length === 0) {
-          setWarnings(mergeLegacyWarnings(data));
+  /** Carrega as quatro listas do Supabase (via servidor) em paralelo. */
+  const loadCloudData = useCallback(async () => {
+    const results = await Promise.allSettled([
+      fetchCandidatesSupabase().then((data) => setCandidates(data)),
+      fetchMembersSupabase().then((data) => data && setMembers(data)),
+      fetchLinesSupabase().then((data) => data && setLines(data)),
+      loadWarningsFromCloud(),
+    ]);
+    for (const result of results) {
+      if (result.status === "rejected") {
+        const status = (result.reason as { status?: number } | undefined)?.status;
+        if (status === 401) {
+          // Sessão expirada/removida no servidor: volta para a tela de login.
+          onUnauthorized();
           return;
         }
+        console.warn("[Admin] Falha ao carregar do Supabase:", result.reason);
+      }
+    }
+  }, [loadWarningsFromCloud, onUnauthorized]);
 
-        localOnly.forEach((w) => legacyWarningIds.add(w.id));
-        setWarnings([...localOnly, ...data]);
-
-        void Promise.allSettled(localOnly.map((w) => upsertWarningSupabase(w))).then(
-          async () => {
-            // Só marca como migrado depois de confirmar que a nuvem recebeu tudo.
-            const confirm = await fetchWarningsSupabase();
-            if (!confirm || !isMounted) return;
-            const ids = new Set(confirm.map((w) => w.id));
-            if (!localOnly.every((w) => ids.has(w.id))) return;
-            try {
-              localStorage.setItem(WARNINGS_MERGE_FLAG, "1");
-            } catch (err) {
-              console.warn("[Admin] Não deu pra salvar o flag da migração:", err);
-            }
-            legacyWarningIds.clear();
-            setWarnings(confirm);
-          },
-        );
+  // Status da conectividade Supabase **do servidor** (não da chave anon do
+  // cliente, que por si só não dá acesso às tabelas do painel).
+  useEffect(() => {
+    let cancelled = false;
+    adminSupabaseStatus()
+      .then((status) => {
+        if (cancelled) return;
+        setCloudReady(status.configured);
+        setCloudSource(status.source);
       })
-      .catch((err) => {
-        console.warn("[Admin] Advertências Supabase (usando local):", err?.message);
+      .catch(() => {
+        if (!cancelled) setCloudReady(false);
       });
-
-    const client = getSupabase();
-    if (!client) return;
-
-    const channel = client
-      .channel("admin-advertencias-realtime")
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "advertencias" },
-        () => {
-          fetchWarningsSupabase()
-            .then((data) => {
-              if (isMounted && data) setWarnings(mergeLegacyWarnings(data));
-            })
-            .catch(() => {});
-        },
-      )
-      .subscribe();
-
     return () => {
-      isMounted = false;
-      client.removeChannel(channel);
+      cancelled = true;
     };
   }, []);
+
+  // Carga inicial + polling periódico (substitui o Realtime do navegador).
+  useEffect(() => {
+    if (!cloudReady) return;
+    void loadCloudData();
+    const id = setInterval(() => {
+      if (mountedRef.current) void loadCloudData();
+    }, CLOUD_POLL_MS);
+    return () => clearInterval(id);
+  }, [cloudReady, loadCloudData]);
 
   // Persist on change (backup local)
   useEffect(() => saveCandidates(candidates), [candidates]);
@@ -1477,8 +1401,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     };
 
     setMembers((prev) => [newMember, ...prev]);
-    if (isSupabaseConfigured) {
-      upsertMemberSupabase(newMember).catch((e) =>
+    if (cloudReady) {
+      upsertMemberSupabase({ data: newMember }).catch((e) =>
         console.warn("Erro ao salvar membro no Supabase:", e),
       );
     }
@@ -1490,8 +1414,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     setCandidates((prev) =>
       prev.map((c) => (c.id === id ? { ...c, status } : c)),
     );
-    if (isSupabaseConfigured) {
-      updateCandidateSupabase(id, { status }).catch((e) =>
+    if (cloudReady) {
+      updateCandidateSupabase({ data: { id, status } }).catch((e) =>
         console.error("Erro ao atualizar Supabase:", e),
       );
     }
@@ -1524,8 +1448,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
   function deleteCandidate(id: string) {
     setCandidates((prev) => prev.filter((c) => c.id !== id));
-    if (isSupabaseConfigured) {
-      deleteCandidateSupabase(id).catch((e) =>
+    if (cloudReady) {
+      deleteCandidateSupabase({ data: { id } }).catch((e) =>
         console.error("Erro ao deletar Supabase:", e),
       );
     }
@@ -1536,8 +1460,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     setCandidates((prev) =>
       prev.map((c) => (c.id === id ? { ...c, staffNote: note } : c)),
     );
-    if (isSupabaseConfigured) {
-      updateCandidateSupabase(id, { staff_note: note }).catch((e) =>
+    if (cloudReady) {
+      updateCandidateSupabase({ data: { id, staffNote: note } }).catch((e) =>
         console.error("Erro ao salvar nota Supabase:", e),
       );
     }
@@ -1545,8 +1469,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
   function addCandidate(c: StoredCandidate) {
     setCandidates((prev) => [c, ...prev]);
-    if (isSupabaseConfigured) {
-      insertCandidateSupabase(c).catch((e) =>
+    if (cloudReady) {
+      insertCandidateSupabase({ data: c }).catch((e) =>
         console.error("Erro ao salvar Supabase:", e),
       );
     }
@@ -1587,6 +1511,33 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     toast.success("Exportação concluída.");
   }
 
+  // ─── Sessão / chave ─────────────────────────────────────────────────────────
+
+  /** Encerra a sessão no servidor (apaga o cookie HttpOnly) e limpa o token. */
+  async function handleLogout() {
+    playClickSound();
+    try {
+      await adminLogout();
+    } catch (err) {
+      console.warn("[Admin] Falha ao encerrar a sessão no servidor:", err);
+    }
+    setAdminToken(null);
+    onLogout();
+    toast.info("Sessão encerrada.");
+  }
+
+  /** Reemitir a chave do painel (invalida as sessões abertas). */
+  async function handleRotateKey() {
+    try {
+      const result = await adminRotateKey();
+      setRotatedKey(result.key);
+      toast.success("Chave do painel reemitida — as sessões abertas foram invalidadas.");
+    } catch (err) {
+      console.error("[Admin] Falha ao rodar a chave:", err);
+      toast.error("Não foi possível reemitir a chave. Tente novamente.");
+    }
+  }
+
   // Member Handlers
   function handleAddMember() {
     playClickSound();
@@ -1601,8 +1552,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
   function handleDeleteMember(id: string) {
     playDenySound();
     setMembers((prev) => prev.filter((m) => m.id !== id));
-    if (isSupabaseConfigured) {
-      deleteMemberSupabase(id).catch((e) =>
+    if (cloudReady) {
+      deleteMemberSupabase({ data: { id } }).catch((e) =>
         console.warn("Erro ao deletar membro no Supabase:", e)
       );
     }
@@ -1619,8 +1570,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
               : s,
           ),
         };
-        if (isSupabaseConfigured) {
-          upsertLineSupabase(updated).catch(() => {});
+        if (cloudReady) {
+          upsertLineSupabase({ data: updated }).catch(() => {});
         }
         return updated;
       }),
@@ -1636,8 +1587,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
       }
       return [saved, ...prev];
     });
-    if (isSupabaseConfigured) {
-      upsertMemberSupabase(saved).catch((e) =>
+    if (cloudReady) {
+      upsertMemberSupabase({ data: saved }).catch((e) =>
         console.warn("Erro ao salvar membro no Supabase:", e)
       );
     }
@@ -1687,8 +1638,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
   function handleDeleteLine(lineId: string) {
     playDenySound();
     setLines((prev) => prev.filter((l) => l.id !== lineId));
-    if (isSupabaseConfigured) {
-      deleteLineSupabase(lineId).catch((e) =>
+    if (cloudReady) {
+      deleteLineSupabase({ data: { id: lineId } }).catch((e) =>
         console.warn("Erro ao deletar line no Supabase:", e)
       );
     }
@@ -1703,8 +1654,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
       }
       return [...prev, saved];
     });
-    if (isSupabaseConfigured) {
-      upsertLineSupabase(saved).catch((e) =>
+    if (cloudReady) {
+      upsertLineSupabase({ data: saved }).catch((e) =>
         console.warn("Erro ao salvar line no Supabase:", e)
       );
     }
@@ -1733,8 +1684,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
             };
           }),
         };
-        if (isSupabaseConfigured) {
-          upsertLineSupabase(updated).catch(() => {});
+        if (cloudReady) {
+          upsertLineSupabase({ data: updated }).catch(() => {});
         }
         return updated;
       }),
@@ -1757,8 +1708,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
             };
           }),
         };
-        if (isSupabaseConfigured) {
-          upsertLineSupabase(updated).catch(() => {});
+        if (cloudReady) {
+          upsertLineSupabase({ data: updated }).catch(() => {});
         }
         return updated;
       }),
@@ -1776,8 +1727,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
       }
       return [w, ...prev];
     });
-    if (isSupabaseConfigured) {
-      upsertWarningSupabase(w).catch((e) =>
+    if (cloudReady) {
+      upsertWarningSupabase({ data: w }).catch((e) =>
         console.warn("Erro ao salvar advertência no Supabase:", e)
       );
     }
@@ -1799,8 +1750,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
     };
     playApproveSound();
     setWarnings((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
-    if (isSupabaseConfigured) {
-      upsertWarningSupabase(updated).catch(() => {});
+    if (cloudReady) {
+      upsertWarningSupabase({ data: updated }).catch(() => {});
     }
     toast.success(`Advertência de ${updated.memberNick} revogada!`);
     setWarningToRevoke(null);
@@ -1808,8 +1759,8 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 
   function handleDeleteWarning(id: string) {
     setWarnings((prev) => prev.filter((w) => w.id !== id));
-    if (isSupabaseConfigured) {
-      deleteWarningSupabase(id).catch((e) =>
+    if (cloudReady) {
+      deleteWarningSupabase({ data: { id } }).catch((e) =>
         console.warn("Erro ao excluir advertência no Supabase:", e)
       );
     }
@@ -1991,17 +1942,23 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
               {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
             </button>
 
-            {/* Logout */}
+            {/* Rotate panel key */}
             <button
               onClick={() => {
                 playClickSound();
-                try {
-                  sessionStorage.removeItem(AUTH_KEY);
-                } catch {
-                  /* ignore */
-                }
-                onLogout();
-                toast.info("Sessão encerrada.");
+                void handleRotateKey();
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer lg:min-h-0"
+              title="Reemitir a chave do painel (invalida as sessões abertas)"
+            >
+              <KeyRound size={14} />
+              <span className="hidden sm:inline">Rodar Chave</span>
+            </button>
+
+            {/* Logout */}
+            <button
+              onClick={() => {
+                void handleLogout();
               }}
               className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-subtle transition-colors hover:bg-white/5 hover:text-foreground cursor-pointer lg:min-h-0 lg:min-w-0"
               aria-label="Sair"
@@ -2029,15 +1986,23 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {isSupabaseConfigured ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400">
+                {cloudReady ? (
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400"
+                    title={`Supabase acessível pelo servidor via ${cloudSource}`}
+                  >
                     <span className="size-1.5 animate-pulse rounded-full bg-emerald-400" />
                     Supabase Nuvem Ativo
                   </span>
                 ) : (
                   <span
                     className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-400"
-                    title="Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no arquivo .env"
+                    title={
+                      "O servidor não conseguiu acessar o Supabase. Para a nuvem funcionar, " +
+                      "configure SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (recomendado) ou " +
+                      "SUPABASE_ANON_KEY no ambiente do servidor — a chave anon sozinha " +
+                      "não dá acesso às tabelas do painel (RLS)."
+                    }
                   >
                     <span className="size-1.5 rounded-full bg-amber-400" />
                     Modo Local (Sem Nuvem)
@@ -2354,6 +2319,13 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
             onSave={handleSaveLine}
           />
         )}
+        {rotatedKey && (
+          <RotateKeyModal
+            key="rotate-key-modal"
+            newKey={rotatedKey}
+            onClose={() => setRotatedKey(null)}
+          />
+        )}
       </AnimatePresence>
 
     </div>
@@ -2363,14 +2335,21 @@ function Dashboard({ onLogout }: { onLogout: () => void }) {
 // ─── Root Component ───────────────────────────────────────────────────────────
 
 function AdminPage() {
-  const [authed, setAuthed] = useState(() => isSessionValid());
-  // O SSR não enxerga o sessionStorage, então o 1º render do cliente precisa
-  // ser igual ao do servidor (tela de login). Só depois do mount aplicamos a
-  // sessão real — assim não há erro de hidratação ao recarregar logado.
+  // A sessão nunca é decidida no navegador: o primeiro render (igual ao do SSR)
+  // mostra a tela de login e, só depois do mount, perguntamos ao servidor se
+  // já existe uma sessão válida (cookie HttpOnly ou token do preview).
+  const [authed, setAuthed] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     setHydrated(true);
+    adminSession()
+      .then((session) => {
+        if (session.authenticated) setAuthed(true);
+      })
+      .catch(() => {
+        /* sem sessão: permanece na tela de login */
+      });
   }, []);
 
   // Expose displayValue to suppress unused import warning (it's part of required imports)
@@ -2383,5 +2362,10 @@ function AdminPage() {
   if (!hydrated || !authed) {
     return <LoginScreen onLogin={() => setAuthed(true)} />;
   }
-  return <Dashboard onLogout={() => setAuthed(false)} />;
+  return (
+    <Dashboard
+      onLogout={() => setAuthed(false)}
+      onUnauthorized={() => setAuthed(false)}
+    />
+  );
 }
