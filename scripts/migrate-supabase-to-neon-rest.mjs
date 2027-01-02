@@ -2,11 +2,12 @@
 /**
  * Migra dados do **Supabase** (via REST API) para o **Neon** (Postgres).
  *
- * Versão corrigida: converte ids não-UUID (ex: "mem-1792458289003") em
- * UUIDs válidos, mantendo um mapa antigo -> novo para preservar as
- * referências entre as tabelas (membros.line_id, advertencias.member_id).
+ * Correções:
+ *  - Converte ids não-UUID ("mem-...") para UUID válidos, com mapa
+ *    antigo -> novo para preservar FKs (line_id, member_id).
+ *  - Converte datas no formato dd/mm/yyyy para YYYY-MM-DD.
  *
- * É idempotente (ON CONFLICT DO NOTHING) — pode rodar várias vezes.
+ * Idempotente (ON CONFLICT DO NOTHING) — pode rodar várias vezes.
  */
 import pg from "pg";
 import { randomUUID } from "crypto";
@@ -34,7 +35,6 @@ function isUuid(v) {
 function toUuid(oldId) {
   if (oldId == null || oldId === "") return oldId;
   if (isUuid(oldId)) return String(oldId).toLowerCase();
-  // Já mapeado?
   if (idMap.has(oldId)) return idMap.get(oldId);
   const newId = randomUUID();
   idMap.set(oldId, newId);
@@ -48,6 +48,32 @@ function mapFk(value, field) {
     return idMap.get(String(value)) || value;
   }
   return value;
+}
+
+/**
+ * Converte datas para o formato Postgres (YYYY-MM-DD ou timestamp ISO).
+ * Suporta:
+ *   - dd/mm/yyyy  -> yyyy-mm-dd
+ *   - dd/mm/yyyy hh:mm(:ss) -> yyyy-mm-dd hh:mm(:ss)
+ *   - já está ISO (yyyy-mm-dd...) -> mantém
+ *   - nulo -> nulo
+ */
+function fixDate(value) {
+  if (value == null || value === "") return value;
+  if (typeof value !== "string") return value;
+  const s = value.trim();
+
+  // dd/mm/yyyy com hora opcional
+  const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (m) {
+    let d = m[3] + "-" + m[2].padStart(2, "0") + "-" + m[1].padStart(2, "0");
+    if (m[4] != null) {
+      d += " " + m[4].padStart(2, "0") + ":" + m[5] + (m[6] ? ":" + m[6] : ":00");
+    }
+    return d;
+  }
+  // já está no formato yyyy-mm-dd -> mantém
+  return s;
 }
 
 async function fetchTable(table) {
@@ -83,19 +109,22 @@ async function main() {
 
       let inserted = 0;
       for (const row of rows) {
-        // Pré-gera o UUID do id (se for FK de outra tabela já mapeada, usa o mapa).
+        // Pré-gera o UUID do id.
         let id = row.id;
-        if (idMap.has(String(id))) {
-          id = idMap.get(String(id));
-        } else {
-          id = toUuid(id);
-        }
+        if (idMap.has(String(id))) { id = idMap.get(String(id)); }
+        else { id = toUuid(id); }
 
-        // Mapeia os campos de FK.
+        // Mapeia FKs e corrige datas.
         const mapped = { ...row };
         if (mapped.line_id != null) mapped.line_id = mapFk(mapped.line_id, "line_id");
         if (mapped.member_id != null) mapped.member_id = mapFk(mapped.member_id, "member_id");
         mapped.id = id;
+
+        for (const key of Object.keys(mapped)) {
+          if (/data|entrou|criado|created|date|time/i.test(key)) {
+            mapped[key] = fixDate(mapped[key]);
+          }
+        }
 
         const cols = Object.keys(mapped);
         const placeholders = cols.map((_, i) => "$" + (i + 1)).join(", ");
