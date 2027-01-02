@@ -1262,7 +1262,7 @@ export function LinkMemberModal({
   const origin =
     typeof window !== "undefined" && window.location.origin
       ? window.location.origin
-      : "https://latam2.nyxaria.workers.dev";
+      : "https://latam-green.vercel.app";
   const baseUrl = `${origin}/cadastro-membro`;
 
   const params = new URLSearchParams();
