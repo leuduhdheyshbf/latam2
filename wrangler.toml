@@ -1,0 +1,22 @@
+name = "latam2"
+main = ".output/server/index.mjs"
+compatibility_date = "2024-11-11"
+compatibility_flags = ["nodejs_compat"]
+
+# Static assets (built by Vite/Nitro into .output/public). The Cloudflare
+# plugin's generated wrangler.json uses binding name "ASSETS"; keep the same
+# convention here so the Worker serves images, fonts and hashed JS/CSS.
+assets = { directory = ".output/public", binding = "ASSETS" }
+
+# Rule: serve all built ES modules as ES modules (matches the generated config).
+rules = [
+  { type = "ESModule", globs = ["**/*.mjs", "**/*.js"] }
+]
+
+# Build command: run the full Vite/Nitro build with the Cloudflare Workers
+# preset. Wrangler (or the Cloudflare Dashboard build) runs this before deploy.
+[build]
+command = "NITRO_PRESET=cloudflare-module npm run build"
+
+[observability]
+enabled = true
