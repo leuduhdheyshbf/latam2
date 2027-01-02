@@ -5,32 +5,30 @@
  * Cada operação:
  *   1. re-valida a sessão do administrador (cookie HttpOnly ou bearer do
  *      preview) — o navegador não decide nada;
- *   2. toca no Supabase **pelo servidor**, com a chave de serviço quando
- *      configurada (`SUPABASE_SERVICE_ROLE_KEY`) — o navegador não tem mais
- *      código de administração nem acesso direto às tabelas.
+ *   2. toca no banco (Neon/PGLite via `@/lib/db`) **pelo servidor** — o
+ *      navegador não tem mais código de administração nem acesso direto às
+ *      tabelas.
  */
 import type { RecruitmentValues } from "@/lib/recruitment";
 import type { GuildMember, GuildLine, GuildWarning } from "@/lib/guild";
+import type { CandidateRecord, DbCandidate } from "@/lib/supabase-mappers";
 import {
-  candidateToDb,
-  dbToCandidate,
-  dbToLine,
-  dbToMember,
-  dbToWarning,
-  memberToDb,
-  lineToDb,
-  warningToDb,
-  type CandidateRecord,
-  type DbCandidate,
-  type DbLine,
-  type DbMember,
-  type DbWarning,
-} from "@/lib/supabase-mappers";
-import {
-  describeAdminSupabaseSource,
-  getAdminSupabase,
-  isAdminSupabaseConfigured,
-} from "./supabase-server";
+  DatabaseUnavailableError,
+  databaseStatus,
+  deleteCandidate,
+  deleteLine,
+  deleteMember,
+  deleteWarning,
+  insertCandidate,
+  listCandidates,
+  listLines,
+  listMembers,
+  listWarnings,
+  updateCandidate,
+  upsertLine,
+  upsertMember,
+  upsertWarning,
+} from "@/lib/data-access";
 import {
   ADMIN_SESSION_TTL_SECONDS,
   FAILURE_DELAY_MS,
@@ -48,20 +46,14 @@ import {
   verifyAdminAccessKey,
 } from "./auth.server";
 
-/** Supabase indisponível no servidor (modo local do painel). */
-export class AdminSupabaseUnavailableError extends Error {
-  readonly status = 503;
-  constructor(message = "Supabase não está disponível no servidor") {
-    super(message);
-    this.name = "AdminSupabaseUnavailableError";
-  }
-}
+/** Banco indisponível no servidor (modo local do painel). */
+export class AdminSupabaseUnavailableError extends DatabaseUnavailableError {}
 
-/** Cliente do Supabase ou erro claro quando o servidor não tem chave configurada. */
-function requireSupabase() {
-  const client = getAdminSupabase();
-  if (!client) throw new AdminSupabaseUnavailableError();
-  return client;
+/** Banco ou erro claro quando o servidor não tem `DATABASE_URL` configurada. */
+async function requireDatabase() {
+  // Garante que `DATABASE_URL` está configurada antes de tocar nas tabelas.
+  const status = await databaseStatus();
+  if (!status.configured) throw new AdminSupabaseUnavailableError();
 }
 
 // ─── Sessão / login ──────────────────────────────────────────────────────────
@@ -144,15 +136,16 @@ export async function rotateAdminKey(): Promise<{ key: string }> {
   return { key };
 }
 
-/** Status da conectividade Supabase **do servidor**. */
+/** Status da conectividade do banco **do servidor**. */
 export async function adminSupabaseStatus(): Promise<{
   configured: boolean;
   source: string;
 }> {
   await requireAdminSession();
+  const status = await databaseStatus();
   return {
-    configured: isAdminSupabaseConfigured(),
-    source: describeAdminSupabaseSource(),
+    configured: status.configured,
+    source: status.configured ? "Neon (servidor)" : "desconfigurado",
   };
 }
 
@@ -160,15 +153,8 @@ export async function adminSupabaseStatus(): Promise<{
 
 export async function adminListCandidates(): Promise<CandidateRecord[]> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { data, error } = await client
-    .from("candidatos")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) throw error;
-  return ((data || []) as DbCandidate[]).map(dbToCandidate);
+  await requireDatabase();
+  return listCandidates();
 }
 
 export async function adminUpdateCandidate(
@@ -176,137 +162,89 @@ export async function adminUpdateCandidate(
   updates: Partial<Pick<DbCandidate, "status" | "staff_note">>,
 ): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client
-    .from("candidatos")
-    .update(updates)
-    .eq("id", id);
-
-  if (error) throw error;
+  await requireDatabase();
+  await updateCandidate(id, updates);
 }
 
 export async function adminDeleteCandidate(id: string): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("candidatos").delete().eq("id", id);
-  if (error) throw error;
+  await requireDatabase();
+  await deleteCandidate(id);
 }
 
 export async function adminInsertCandidate(
   values: RecruitmentValues,
 ): Promise<CandidateRecord> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { data, error } = await client
-    .from("candidatos")
-    .insert(candidateToDb(values))
-    .select()
-    .single();
-
-  if (error) {
-    console.error("[admin] Erro ao inserir candidato no Supabase:", error);
-    throw new Error(`Erro no Supabase: ${error.message}`);
+  await requireDatabase();
+  try {
+    return await insertCandidate(values);
+  } catch (err) {
+    console.error("[admin] Erro ao inserir candidato no banco:", err);
+    throw new Error(
+      err instanceof Error ? err.message : "Erro ao salvar no banco de dados.",
+    );
   }
-  return dbToCandidate(data as DbCandidate);
 }
 
 // ─── Membros ─────────────────────────────────────────────────────────────────
 
 export async function adminListMembers(): Promise<GuildMember[]> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { data, error } = await client
-    .from("membros")
-    .select("*")
-    .order("created_at", { ascending: true });
-
-  if (error) throw error;
-  return ((data || []) as DbMember[]).map(dbToMember);
+  await requireDatabase();
+  return listMembers();
 }
 
 export async function adminUpsertMember(m: GuildMember): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("membros").upsert(memberToDb(m));
-  if (error) throw error;
+  await requireDatabase();
+  await upsertMember(m);
 }
 
 export async function adminDeleteMember(id: string): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("membros").delete().eq("id", id);
-  if (error) throw error;
+  await requireDatabase();
+  await deleteMember(id);
 }
 
 // ─── Lines ───────────────────────────────────────────────────────────────────
 
 export async function adminListLines(): Promise<GuildLine[]> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { data, error } = await client
-    .from("lines")
-    .select("*")
-    .order("created_at", { ascending: true });
-
-  if (error) throw error;
-  return ((data || []) as DbLine[]).map(dbToLine);
+  await requireDatabase();
+  return listLines();
 }
 
 export async function adminUpsertLine(l: GuildLine): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("lines").upsert(lineToDb(l));
-  if (error) throw error;
+  await requireDatabase();
+  await upsertLine(l);
 }
 
 export async function adminDeleteLine(id: string): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("lines").delete().eq("id", id);
-  if (error) throw error;
+  await requireDatabase();
+  await deleteLine(id);
 }
 
 // ─── Advertências ────────────────────────────────────────────────────────────
 
 export async function adminListWarnings(): Promise<GuildWarning[]> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { data, error } = await client
-    .from("advertencias")
-    .select("*")
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.warn("[admin] Tabela advertencias inaccessível:", error.message);
-    throw error;
-  }
-  return ((data || []) as DbWarning[]).map(dbToWarning);
+  await requireDatabase();
+  return listWarnings();
 }
 
 export async function adminUpsertWarning(w: GuildWarning): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("advertencias").upsert(warningToDb(w));
-  if (error) throw error;
+  await requireDatabase();
+  await upsertWarning(w);
 }
 
 export async function adminDeleteWarning(id: string): Promise<void> {
   await requireAdminSession();
-  const client = requireSupabase();
-
-  const { error } = await client.from("advertencias").delete().eq("id", id);
-  if (error) throw error;
+  await requireDatabase();
+  await deleteWarning(id);
 }
 
 /** Tempo de vida da sessão do painel (segundos) — exposto para o cliente. */
