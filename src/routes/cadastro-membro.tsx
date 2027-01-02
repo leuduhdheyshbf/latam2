@@ -67,13 +67,13 @@ export const Route = createFileRoute("/cadastro-membro")({
         content:
           "Formulário de cadastro oficial de membros da guilda LATAM 友. Preencha seus dados para entrar no Roster.",
       },
-      { property: "og:image", content: "https://latam2.nyxaria.workers.dev/latam-preview.jpg" },
-      { property: "og:image:secure_url", content: "https://latam2.nyxaria.workers.dev/latam-preview.jpg" },
+      { property: "og:image", content: "https://latam-green.vercel.app/latam-preview.jpg" },
+      { property: "og:image:secure_url", content: "https://latam-green.vercel.app/latam-preview.jpg" },
       { property: "og:image:type", content: "image/jpeg" },
       { property: "og:image:width", content: "600" },
       { property: "og:image:height", content: "600" },
       { property: "og:type", content: "website" },
-      { property: "og:url", content: "https://latam2.nyxaria.workers.dev/cadastro-membro" },
+      { property: "og:url", content: "https://latam-green.vercel.app/cadastro-membro" },
       { name: "twitter:card", content: "summary" },
       { name: "twitter:title", content: "LATAM 友 · Formulário de Membro Oficial" },
       {
@@ -81,7 +81,7 @@ export const Route = createFileRoute("/cadastro-membro")({
         content:
           "Formulário de cadastro oficial de membros da guilda LATAM 友. Preencha seus dados para entrar no Roster.",
       },
-      { name: "twitter:image", content: "https://latam2.nyxaria.workers.dev/latam-preview.jpg" },
+      { name: "twitter:image", content: "https://latam-green.vercel.app/latam-preview.jpg" },
     ],
   }),
   component: CadastroMembroPage,
