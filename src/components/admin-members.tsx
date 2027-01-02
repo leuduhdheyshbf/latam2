@@ -309,7 +309,7 @@ export function MembrosView({
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2.5">
                       <div className="surface-inset flex size-10 items-center justify-center rounded-xl font-display text-xl text-accent">
-                        {m.nick.slice(0, 2).toUpperCase()}
+                        {(m.nick || "M").slice(0, 2).toUpperCase()}
                       </div>
                       <div>
                         <h4 className="font-display text-xl leading-none text-silver truncate max-w-[170px]">

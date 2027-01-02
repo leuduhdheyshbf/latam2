@@ -125,10 +125,10 @@ export function dbToMember(db: DbMember): GuildMember {
 
   return {
     id: db.id,
-    nick: db.nick,
+    nick: db.nick || "Membra",
     nome: db.nome || "",
     idade,
-    idConta: db.id_conta,
+    idConta: db.id_conta || "",
     whatsapp: db.whatsapp || "",
     cargo: (db.cargo || "titular") as GuildCargo,
     funcao: db.funcao || "rush",
